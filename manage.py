@@ -9,7 +9,9 @@ Exemples :
   python manage.py add-credits alice 20      # en ajoute 20 à ce qu'il reste
   python manage.py list-users
   python manage.py usage                   # consommation récente et coût estimé
-  python manage.py cleanup                 # supprime les vieux journaux
+  python manage.py cleanup                 # supprime les vieux journaux et les liens expirés
+  python manage.py create-admin gerant-7f3k  # compte d'administration (page /admin)
+  python manage.py generate-codes classique --count 5   # codes prépayés à remettre contre paiement
 """
 import argparse
 import getpass
@@ -25,19 +27,19 @@ import db  # noqa: E402  (après load_dotenv pour lire DATABASE_URL)
 MIN_PASSWORD_CHARS = 12
 
 
-def ask_password(env_name=None):
+def ask_password(env_name=None, minimum=MIN_PASSWORD_CHARS, generate=db.generate_password):
     if env_name:
         value = os.environ.get(env_name, "")
-        if len(value) < MIN_PASSWORD_CHARS:
-            sys.exit(f"La variable {env_name} doit contenir un mot de passe d'au moins {MIN_PASSWORD_CHARS} caractères.")
+        if len(value) < minimum:
+            sys.exit(f"La variable {env_name} doit contenir un mot de passe d'au moins {minimum} caractères.")
         return value, False
     if not sys.stdin.isatty():
-        return db.generate_password(), True
-    first = getpass.getpass(f"Mot de passe ({MIN_PASSWORD_CHARS} caractères min., vide = généré automatiquement) : ")
+        return generate(), True
+    first = getpass.getpass(f"Mot de passe ({minimum} caractères min., vide = généré automatiquement) : ")
     if not first:
-        return db.generate_password(), True
-    if len(first) < MIN_PASSWORD_CHARS:
-        sys.exit(f"Mot de passe trop court ({len(first)} < {MIN_PASSWORD_CHARS}).")
+        return generate(), True
+    if len(first) < minimum:
+        sys.exit(f"Mot de passe trop court ({len(first)} < {minimum}).")
     if getpass.getpass("Confirme le mot de passe : ") != first:
         sys.exit("Les deux mots de passe ne correspondent pas.")
     return first, False
@@ -63,16 +65,10 @@ def cmd_hash_passwords(_args):
 
 def cmd_create_user(args):
     password, generated = ask_password(args.password_env)
-    with db.transaction() as cur:
-        # (pas de ON CONFLICT : les anciennes tables users n'ont pas forcément de clé unique)
-        cur.execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
-        cur.execute("SELECT 1 FROM users WHERE username = %s", (args.username,))
-        if cur.fetchone():
-            sys.exit(f"L'utilisateur {args.username!r} existe déjà.")
-        cur.execute(
-            "INSERT INTO users (username, mdp, message_restant) VALUES (%s, %s, %s)",
-            (args.username, db.hash_password(password), args.messages),
-        )
+    try:
+        db.create_user(args.username, db.hash_password(password), args.messages, actor="manage.py")
+    except db.AccountError as exc:
+        sys.exit(str(exc))
     print(f"Utilisateur {args.username!r} créé avec {args.messages} crédits.")
     if generated:
         print(f"Mot de passe généré (à transmettre de façon sûre, il ne sera plus affiché) : {password}")
@@ -100,15 +96,11 @@ def cmd_set_credits(args):
 
 
 def cmd_add_credits(args):
-    with db.transaction() as cur:
-        cur.execute(
-            "UPDATE users SET message_restant = GREATEST(message_restant + %s, 0) WHERE username = %s RETURNING message_restant",
-            (args.credits, args.username),
-        )
-        row = cur.fetchone()
-        if row is None:
-            sys.exit(f"Utilisateur {args.username!r} introuvable.")
-    print(f"{args.username!r} a maintenant {row[0]} crédits.")
+    try:
+        balance = db.adjust_credits(args.username, args.credits, reason="manage", actor="manage.py")
+    except db.AccountError as exc:
+        sys.exit(str(exc))
+    print(f"{args.username!r} a maintenant {balance} crédits.")
 
 
 def cmd_delete_user(args):
@@ -171,7 +163,71 @@ def cmd_cleanup(args):
         cur.execute("DELETE FROM usage_log WHERE created_at < now() - make_interval(days => %s)", (args.days,))
         usage = cur.rowcount
         cur.execute("DELETE FROM daily_usage WHERE day < current_date - %s", (args.days,))
-    print(f"Supprimé : {failures} échecs de connexion, {usage} lignes d'utilisation.")
+    shares = db.purge_expired_shares()
+    print(f"Supprimé : {failures} échecs de connexion, {usage} lignes d'utilisation, {shares} liens publics expirés.")
+
+
+# ---------------------------------------------------------------- administrateurs
+
+def cmd_create_admin(args):
+    print("Compte d'administration : choisis un identifiant UNIQUE (pas celui d'un utilisateur, pas « admin »),\n"
+          f"et un mot de passe long ({db.ADMIN_MIN_PASSWORD} caractères minimum).")
+    password, generated = ask_password(args.password_env, db.ADMIN_MIN_PASSWORD, db.generate_admin_password)
+    try:
+        db.create_admin(args.username, password)
+    except db.AccountError as exc:
+        sys.exit(str(exc))
+    print(f"Administrateur {args.username!r} créé. Connexion : https://<ton-site>/admin")
+    if generated:
+        print(f"Mot de passe généré (garde-le dans un gestionnaire de mots de passe, il ne sera plus affiché) :\n{password}")
+
+
+def cmd_set_admin_password(args):
+    password, generated = ask_password(args.password_env, db.ADMIN_MIN_PASSWORD, db.generate_admin_password)
+    try:
+        db.set_admin_password(args.username, password)
+    except db.AccountError as exc:
+        sys.exit(str(exc))
+    print("Mot de passe administrateur changé. Les sessions d'administration ouvertes sont déconnectées.")
+    if generated:
+        print(f"Nouveau mot de passe : {password}")
+
+
+def cmd_list_admins(_args):
+    rows = db.list_admins()
+    for username, created in rows:
+        print(f"{username:<30} créé le {created:%d/%m/%Y}")
+    if not rows:
+        print("Aucun administrateur. Crée-en un avec : python manage.py create-admin <identifiant-unique>")
+
+
+def cmd_delete_admin(args):
+    if not db.delete_admin(args.username):
+        sys.exit(f"Administrateur {args.username!r} introuvable.")
+    print(f"Administrateur {args.username!r} supprimé.")
+
+
+# ---------------------------------------------------------------- codes prépayés
+
+def cmd_generate_codes(args):
+    import packs
+    available = packs.parse_packs(os.environ.get("CREDIT_PACKS") or packs.DEFAULT_PACKS)
+    if args.pack == "sur-mesure":
+        if not args.credits or args.credits < 1:
+            sys.exit("Pour un code sur mesure, indique --credits N (et --price en euros).")
+        name, credits, price = "Sur mesure", args.credits, round(args.price * 100)
+    else:
+        pack = next((p for p in available if p["id"] == args.pack), None)
+        if pack is None:
+            sys.exit(f"Pack inconnu {args.pack!r}. Packs : {', '.join(p['id'] for p in available)}, sur-mesure.")
+        name, credits, price = pack["name"], pack["credits"], pack["price_cents"]
+    if not 1 <= args.count <= 500:
+        sys.exit("--count doit être entre 1 et 500.")
+    codes = db.create_codes(name, credits, price, args.count, "manage.py")
+    print(f"{len(codes)} code(s) « {name} » : {credits} crédits, {packs.format_price(price)} chacun.")
+    print("Ils ne seront plus jamais affichés en clair : note-les maintenant.\n")
+    for code in codes:
+        print(f"  {code}")
 
 
 def main():
@@ -210,9 +266,32 @@ def main():
     sub.add_parser("list-users", help="liste les comptes").set_defaults(func=cmd_list_users)
     sub.add_parser("usage", help="consommation récente").set_defaults(func=cmd_usage)
 
-    p = sub.add_parser("cleanup", help="supprime les vieux journaux")
+    p = sub.add_parser("cleanup", help="supprime les vieux journaux et les liens publics expirés")
     p.add_argument("--days", type=int, default=90)
     p.set_defaults(func=cmd_cleanup)
+
+    p = sub.add_parser("create-admin", help="crée un compte d'administration (page /admin)")
+    p.add_argument("username", help="identifiant unique, différent de tous les comptes utilisateurs")
+    p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
+    p.set_defaults(func=cmd_create_admin)
+
+    p = sub.add_parser("set-admin-password", help="change le mot de passe d'un administrateur")
+    p.add_argument("username")
+    p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
+    p.set_defaults(func=cmd_set_admin_password)
+
+    sub.add_parser("list-admins", help="liste les administrateurs").set_defaults(func=cmd_list_admins)
+
+    p = sub.add_parser("delete-admin", help="supprime un administrateur")
+    p.add_argument("username")
+    p.set_defaults(func=cmd_delete_admin)
+
+    p = sub.add_parser("generate-codes", help="génère des codes prépayés (affichés une seule fois)")
+    p.add_argument("pack", help="identifiant du pack (decouverte, classique, grand...) ou sur-mesure")
+    p.add_argument("--count", type=int, default=1)
+    p.add_argument("--credits", type=int, help="pour sur-mesure : nombre de crédits")
+    p.add_argument("--price", type=float, default=0, help="pour sur-mesure : prix en euros")
+    p.set_defaults(func=cmd_generate_codes)
 
     args = parser.parse_args()
     args.func(args)

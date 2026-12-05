@@ -7,7 +7,7 @@
 const VERSION = "{{ version }}";
 const CACHE = `chatbot-attente-${VERSION}`;
 const WAIT_PAGE = "/attente";
-const ASSETS = [WAIT_PAGE, "/static/style.css", "/static/wait.css", "/static/wait.js", "/static/wake.js",
+const ASSETS = [WAIT_PAGE, "/static/theme.js", "/static/style.css", "/static/wait.css", "/static/wait.js", "/static/wake.js",
     "/static/icons/favicon.svg", "/static/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {

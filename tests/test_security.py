@@ -154,7 +154,8 @@ def test_un_message_coute_un_credit(browser):
     r = b.ask()
     ev = events(r.get_data(as_text=True))
     assert "".join(e["content"] for e in ev if e["type"] == "token") == "Bonjour le monde"
-    assert ev[-1] == {"type": "done", "messages_restants": 4}
+    assert ev[-1]["type"] == "done" and ev[-1]["messages_restants"] == 4
+    assert set(ev[-1]["ids"]) == {"user", "assistant"}
     assert remaining("alice") == 4
 
 

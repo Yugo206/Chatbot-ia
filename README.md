@@ -6,7 +6,12 @@ Chatbot web en français (Flask + OpenAI). Fonctionnalités :
 - réponses affichées en direct ;
 - file d'attente équitable ;
 - messages d'erreur clairs ;
-- copier, imprimer ou partager les messages de son choix ;
+- copier, imprimer ou partager les messages de son choix, y compris par **lien public** court ;
+- **packs de crédits** payés en main propre contre un **code prépayé** ;
+- une **page d'administration** (`/admin`) : crédits, comptes, codes, consommation, liens publics ;
+- **résumé automatique** des longues conversations, **modification** d'une question déjà envoyée ;
+- **dictée vocale** et **lecture à voix haute** ;
+- 4 **thèmes** : auto, sombre, clair, contraste élevé ;
 - une vraie page d'attente pendant le réveil du serveur (au lieu de celle de l'hébergeur).
 
 Les données sont dans PostgreSQL (Supabase).
@@ -27,13 +32,21 @@ Les données sont dans PostgreSQL (Supabase).
   - alerte quand la touche Majuscule est verrouillée.
 - **Accueil** :
   - suggestions de questions en un clic ;
-  - compteur de crédits restants ;
-  - menu utilisateur.
+  - compteur de crédits restants : un clic ouvre les **packs** et le champ « J'ai un code » ;
+  - menu utilisateur : recharger, mes liens publics, thème, copier/imprimer/partager, déconnexion.
 - **Réponses** :
   - mises en forme : titres, listes, tableaux, code avec bouton Copier ;
   - bouton **Stop** pour arrêter une réponse ;
-  - boutons **Copier**, **Imprimer** et **Partager** sous chaque réponse ;
+  - boutons **Copier**, **Imprimer**, **Partager** et **Écouter** (lecture à voix haute) sous chaque réponse ;
   - la conversation se retrouve après un rechargement de la page.
+- **Modifier une question** (crayon sur la question) : elle revient dans la saisie, on la corrige et on
+  la renvoie. Après confirmation, la suite de la conversation est remplacée par la nouvelle réponse.
+  Ça coûte des crédits comme une nouvelle question ; en cas d'échec, rien n'est perdu.
+- **Résumé automatique** : quand la conversation devient longue, l'IA résume le début pour garder le
+  fil (gratuit pour l'utilisateur). Un repère « 📝 L'IA a résumé ce qui précède » s'affiche, et le
+  résumé se lit en le touchant.
+- **Dictée vocale** (micro dans la zone de saisie) : on parle, le texte s'écrit. La reconnaissance est
+  faite par le navigateur ; le bouton n'apparaît que s'il en est capable (Chrome, Edge, Safari).
 - **Pièces jointes** : bouton trombone, glisser-déposer ou coller une capture d'écran (Ctrl+V).
   - Photos (JPG, PNG, WebP, GIF), PDF avec du texte, fichiers texte et code (TXT, MD, CSV, JSON...).
   - Le coût s'affiche avant l'envoi. S'il manque des crédits, l'envoi est bloqué avec une explication.
@@ -42,12 +55,18 @@ Les données sont dans PostgreSQL (Supabase).
   - Depuis une réponse : la question et la réponse sont déjà cochées, on peut en ajouter.
   - Depuis le menu : toute la conversation est cochée (sauf les questions restées sans réponse).
   - Partager : envoi direct sur téléphone (WhatsApp, Messages...), copie du texte, fichier `.md` ou e-mail.
+  - **Lien public** : une adresse courte (`/p/xxxxxxxx`) que n'importe qui peut ouvrir sans compte,
+    valable 30 jours. Le menu « Mes liens publics » les liste, avec le nombre de vues, et permet de les
+    supprimer. Les photos ne sont jamais partagées (seulement leur nom), et la page n'est pas indexée
+    par les moteurs de recherche.
 - **Impression / PDF** : des messages choisis, ou de toute la conversation (Ctrl+P).
   - Format A4, avec en-tête, date et numéros de page.
   - Chaque question reste avec sa réponse, le code et les tableaux restent lisibles, et l'adresse des liens est écrite.
 - **Erreurs** : chaque problème est expliqué en français, avec le bon bouton.
   - Les boutons possibles : Réessayer (avec compte à rebours si besoin), Se reconnecter, Nouvelle conversation.
   - Le message dit aussi quand il n'a pas été décompté.
+- **Thèmes** (menu utilisateur) : auto (suit le téléphone ou l'ordinateur), sombre, clair, contraste
+  élevé. Le choix est gardé dans le navigateur, et s'applique aussi aux pages d'attente et aux liens publics.
 - **Mobile**, clavier (Entrée, Maj+Entrée, Échap) et lecteurs d'écran pris en charge. Icône de site et installation comme application (manifeste).
 
 ## Installation locale
@@ -107,6 +126,54 @@ Les tests automatiques utilisent ce même faux modèle, à travers le vrai code 
 - Sécurité (type vérifié sur le contenu, photos ré-encodées sans métadonnées, rien gardé sur disque) :
   voir [SECURITE.md](SECURITE.md).
 
+## Acheter des crédits : packs et codes prépayés
+
+Le paiement se fait **en main propre** (pas de carte bancaire en ligne). Le code sert de reçu : il
+crédite le bon compte, une seule fois, sans que tu aies à le faire à la main.
+
+1. L'utilisateur clique sur son compteur de crédits et choisit un pack :
+
+   | Pack | Crédits | Prix | Bonus |
+   |------|---------|------|-------|
+   | 🌱 Découverte | 100 | 1 € | — |
+   | ⭐ Classique (le plus choisi) | 550 | 5 € | +10 % |
+   | 🚀 Grand | 1 200 | 10 € | +20 % |
+
+2. Il te donne l'argent. Tu génères un code sur la page `/admin` (onglet Codes), ou avec
+   `python manage.py generate-codes classique`, et tu le lui remets (écrit, envoyé, ou imprimé :
+   la page d'administration imprime des cartes à découper).
+3. Il entre le code dans « J'ai un code » : les crédits arrivent tout de suite.
+
+- Un code a 12 caractères faciles à recopier (`K7QF-M2XP-9WHT`, sans 0/O ni 1/I/L), et marche
+  **une seule fois**. Majuscules, espaces et tirets n'ont pas d'importance.
+- Seule la **fin** du code est gardée en clair (le reste est haché) : même avec la base, on ne peut
+  pas retrouver un code non utilisé. Il n'est montré en entier qu'au moment de sa création.
+- Un code pas encore utilisé peut être **annulé** (code perdu, paiement annulé).
+- Les packs se changent avec `CREDIT_PACKS`, et le texte d'explication avec `PAYMENT_INSTRUCTIONS`
+  (voir `.env.example`).
+
+## Espace d'administration (`/admin`)
+
+Accessible avec un **compte d'administration séparé** : un identifiant unique (différent de tous les
+comptes utilisateurs, et pas un nom évident comme `admin` ou `root`) et un mot de passe de
+**20 caractères minimum**. Il se crée depuis ton ordinateur :
+
+```bash
+python manage.py create-admin gerant-xxxx     # mot de passe demandé, ou généré si tu laisses vide
+```
+
+La page propose :
+- **Vue d'ensemble** : comptes, crédits consommés (aujourd'hui, 7 et 30 jours), coût estimé de l'IA,
+  codes à remettre et argent encaissé par les codes, liens publics actifs, graphique jour par jour
+  (aussi en tableau), derniers mouvements de crédits ;
+- **Comptes** : ajouter ou retirer des crédits, créer un compte, générer un nouveau mot de passe ;
+- **Codes** : générer des codes (pack ou sur mesure), les copier ou imprimer en cartes, les annuler ;
+- **Liens publics** : voir et supprimer n'importe quel lien en cas d'abus.
+
+Session de 60 minutes sans action, tentatives de connexion limitées, et chaque mouvement de crédits
+est enregistré avec son auteur. Se connecter à l'administration déconnecte le chat dans ce navigateur
+(et inversement).
+
 ## La page d'attente pendant le réveil du serveur
 
 Sur l'offre gratuite de Render, le serveur s'endort sans visite et l'hébergeur affiche sa propre page
@@ -123,7 +190,7 @@ Limite : la **toute première** visite d'un navigateur ne peut pas en profiter (
 installé). Le service worker ne touche à rien d'autre : ni aux messages, ni aux connexions.
 `SERVICE_WORKER=0` le désinstalle chez tous les visiteurs.
 
-## Administration
+## Commandes d'administration
 
 | Commande | Effet |
 |----------|-------|
@@ -135,7 +202,11 @@ installé). Le service worker ne touche à rien d'autre : ni aux messages, ni au
 | `python manage.py list-users` | Liste les comptes, leurs crédits et l'état de leur mot de passe |
 | `python manage.py hash-passwords` | Hache tous les anciens mots de passe en clair |
 | `python manage.py usage` | Consommation récente : crédits, messages, tokens, coût estimé, connexions ratées |
-| `python manage.py cleanup` | Supprime les vieux journaux |
+| `python manage.py cleanup` | Supprime les vieux journaux et les liens publics expirés |
+| `python manage.py create-admin <identifiant>` | Crée un compte d'administration (identifiant unique, mot de passe de 20 caractères min.) |
+| `python manage.py set-admin-password <identifiant>` | Change son mot de passe et déconnecte ses sessions |
+| `python manage.py list-admins` / `delete-admin <identifiant>` | Liste ou supprime les comptes d'administration |
+| `python manage.py generate-codes <pack> --count N` | Génère N codes prépayés (`decouverte`, `classique`, `grand`, ou `sur-mesure --credits C --price P`) |
 
 ## Tests
 
@@ -148,9 +219,10 @@ pip install -r requirements-dev.txt
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/chatbot_test pytest
 
 # Test de l'interface dans un vrai navigateur. Il faut l'application lancée en mode démo
-# (AI_PROVIDER=fake) et un compte de test.
+# (AI_PROVIDER=fake), un compte de test et, pour tester /admin, un compte d'administration.
 npm install --no-save playwright && npx playwright install chromium
-BASE_URL=http://localhost:8000 E2E_USER=test E2E_PASSWORD=... node tests/e2e/ui.mjs
+BASE_URL=http://localhost:8000 E2E_USER=test E2E_PASSWORD=... \
+  E2E_ADMIN=gerant-test E2E_ADMIN_PASSWORD=... node tests/e2e/ui.mjs
 ```
 
 ## Structure
@@ -160,11 +232,15 @@ BASE_URL=http://localhost:8000 E2E_USER=test E2E_PASSWORD=... node tests/e2e/ui.
 | `server.py` | Application Flask : routes, sécurité, streaming, erreurs compréhensibles |
 | `ai.py` | Appel à l'IA : choix du modèle, adaptation des paramètres, traduction des erreurs |
 | `fake_ai.py` | Faux modèle (mode démo et tests) |
-| `db.py` | PostgreSQL : schéma, mots de passe, crédits réservés de façon atomique, limites, sécurité Supabase |
+| `db.py` | PostgreSQL : schéma, mots de passe, crédits réservés de façon atomique, limites, comptes d'administration, codes prépayés, liens publics, sécurité Supabase |
+| `packs.py` | Packs de crédits (lecture de `CREDIT_PACKS`, calcul des bonus) |
 | `attachments.py` | Pièces jointes : vérification, nettoyage, coût en crédits, stockage temporaire en mémoire |
-| `limits.py` | File d'attente, anti-flood, historique (en mémoire) |
+| `limits.py` | File d'attente, anti-flood, historique et résumé de la conversation (en mémoire) |
 | `manage.py` | Outil d'administration |
 | `templates/index.html`, `static/app.js`, `static/style.css` | Interface (sans script inline, bibliothèques versionnées, icônes) |
+| `static/markdown.js`, `static/theme.js` | Mise en forme des réponses (partagée avec les liens publics) et thèmes |
+| `templates/admin.html`, `static/admin.js`, `static/admin.css` | Page d'administration |
+| `templates/share.html`, `static/share.js` | Page d'un lien public (`/p/...`) |
 | `templates/wait.html`, `templates/_wait.html`, `templates/sw.js`, `static/wait.*`, `static/wake.js` | Page d'attente (réveil du serveur et de la base) et service worker |
 | `tests/` | Tests Python (`pytest`) et test de l'interface (`tests/e2e/ui.mjs`) |
 | `render.yaml`, `Procfile`, `.python-version` | Configuration de l'hébergement |

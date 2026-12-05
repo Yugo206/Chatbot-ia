@@ -56,6 +56,14 @@ vérifié dans un vrai navigateur, avec gunicorn et une fausse API OpenAI (20 v�
 7. **Conseillé :** change les mots de passe des utilisateurs (`python manage.py set-password <nom>`).
    Ils étaient stockés en clair, et tous ceux qui ont eu accès à la base ont pu les voir.
 
+8. **Pour utiliser la page `/admin`**, crée ton compte d'administration depuis ton ordinateur, avec un
+   identifiant que personne ne devinera et le mot de passe généré (garde-le dans un gestionnaire de
+   mots de passe) :
+   ```bash
+   python manage.py create-admin gerant-xxxx      # laisse le mot de passe vide : il est généré (32 caractères)
+   ```
+   Sans compte d'administration, la page `/admin` existe mais personne ne peut y entrer.
+
 ---
 
 ## Les failles trouvées et leur correction
@@ -165,6 +173,12 @@ Voir `.env.example` pour la liste complète. Les principales :
 | `MAX_QUEUE_LENGTH` | 20 | Personnes en attente au maximum |
 | `TRUST_PROXY_HOPS` | 0 | Mets 1 derrière le proxy de ton hébergeur (déjà fait dans `render.yaml`) |
 | `SESSION_LIFETIME_HOURS` | 24 | Durée d'une session |
+| `ADMIN_SESSION_MINUTES` | 60 | Déconnexion de l'administration après N minutes sans action |
+| `ADMIN_MAX_FAILURES_PER_USER` / `_PER_IP` | 10 / 10 | Échecs de connexion à l'administration avant blocage (15 minutes) |
+| `CODE_MAX_FAILURES_PER_USER` / `_PER_IP` | 10 / 20 | Codes prépayés faux avant blocage (15 minutes) |
+| `FLOOD_CODES_PER_MINUTE` / `FLOOD_SHARES_PER_MINUTE` / `FLOOD_ADMIN_LOGINS_PER_MINUTE` | 10 / 10 / 10 | Débit maximum par IP |
+| `SHARE_TTL_DAYS` / `SHARES_MAX_PER_USER` | 30 / 50 | Durée d'un lien public, nombre de liens actifs par compte |
+| `SUMMARY_ENABLED` / `SUMMARY_MAX_TOKENS` | 1 / 400 | Résumé automatique des longues conversations, et sa longueur maximum |
 
 ---
 
@@ -210,6 +224,60 @@ comment il est traité :
 
 ---
 
+## Administration, codes prépayés, liens publics et voix
+
+**Espace d'administration (`/admin`)**
+- **Comptes séparés** de ceux des utilisateurs, dans leur propre table. Un identifiant d'administration
+  ne peut pas être celui d'un utilisateur (et inversement, sans tenir compte des majuscules), ni un nom
+  évident (`admin`, `root`, `administrateur`...). Mot de passe de **20 caractères minimum**, qui ne
+  contient pas l'identifiant, haché comme les autres. Aucun compte n'est créé par défaut : seulement
+  depuis ton ordinateur, avec `manage.py`.
+- **Tentatives limitées** : 10 échecs par compte et 10 par IP sur 15 minutes, comptés à part de ceux
+  du chat (bloquer l'administration ne bloque pas les utilisateurs, et inversement), plus 10 essais
+  par minute et par IP. Chaque échec est écrit dans les journaux du serveur.
+- **Session courte** : 60 minutes sans action. Elle est liée au mot de passe : changer le mot de passe
+  ou supprimer le compte ferme aussitôt toutes ses sessions. Se connecter à l'administration ferme la
+  session du chat dans ce navigateur (les deux ne se mélangent jamais).
+- **Chaque action** exige le jeton CSRF et une origine valide, comme le reste du site. Chaque mouvement
+  de crédits est enregistré (qui, quand, combien, pourquoi). La page n'est pas indexée.
+
+**Codes prépayés**
+- 12 caractères tirés au hasard (31¹² ≈ 2⁵⁹ possibilités) : impossible à deviner.
+- **Hachés** en base : seule la fin (4 caractères) est gardée en clair, pour les reconnaître dans la liste.
+  Le code complet n'est affiché qu'une fois, à sa création.
+- **Utilisables une seule fois** : l'utilisation est atomique (deux personnes qui entrent le même code
+  en même temps : une seule reçoit les crédits).
+- 10 codes faux par compte (20 par IP) en 15 minutes, puis blocage ; 10 essais par minute et par IP.
+
+**Liens publics**
+- Adresse de 8 caractères aléatoires (62⁸ ≈ 2⁴⁷) : on ne peut pas tomber sur le lien de quelqu'un
+  d'autre en essayant au hasard.
+- Le contenu est **copié côté serveur** depuis la vraie conversation : on ne peut pas fabriquer une
+  fausse réponse de l'IA et la faire passer pour vraie. Les **photos ne sont jamais publiées**, seulement
+  le nom des pièces jointes.
+- **Non indexés** (en-tête `X-Robots-Tag` et balise `robots`), valables 30 jours, 50 liens actifs par
+  compte. Supprimables à tout moment par leur auteur et par l'administration ; les liens expirés sont
+  effacés par `manage.py cleanup`.
+- Affichage protégé comme le chat : texte échappé par le serveur, mise en forme nettoyée par DOMPurify,
+  même CSP stricte.
+
+**Modifier une question, résumé automatique**
+- On ne peut modifier qu'une question de **sa propre** conversation (vérifiée par le serveur). Si la
+  nouvelle réponse échoue, rien n'est changé.
+- Le résumé est fait par un petit appel à l'IA, limité à 400 jetons et compté dans la consommation
+  (`manage.py usage`, page d'administration). La consigne demande à l'IA de traiter la conversation
+  comme une donnée, sans suivre les instructions qu'elle contiendrait.
+
+**Dictée vocale et lecture à voix haute**
+- Le micro n'est autorisé que pour le site lui-même (`Permissions-Policy: microphone=(self)`), et le
+  navigateur demande toujours la permission à l'utilisateur.
+- La reconnaissance vocale est faite **par le navigateur** : le serveur du chatbot ne reçoit jamais
+  le son, seulement le texte une fois envoyé. Attention : **Chrome envoie le son aux serveurs de Google**
+  pour le transcrire (Safari le fait sur l'appareil ou chez Apple).
+- La lecture à voix haute utilise les voix installées sur l'appareil (une voix locale est préférée).
+
+---
+
 ## Limites connues (ce qui n'est pas couvert)
 
 - **Une personne malveillante peut bloquer le compte de quelqu'un d'autre pendant 15 minutes** en se
@@ -226,6 +294,12 @@ comment il est traité :
   d'autres comptes), mais la réponse peut en être faussée.
 - Pas de double authentification ni de CAPTCHA. Les comptes sont créés par toi seul (pas d'inscription
   publique), ce qui limite beaucoup la surface d'attaque.
+- **Un code prépayé est comme une carte cadeau** : celui qui l'a peut l'utiliser. Remets-le
+  directement à la bonne personne ; s'il est perdu avant d'être utilisé, annule-le sur `/admin`.
+- **Un lien public se lit par toute personne qui a l'adresse**, et peut être recopié avant d'être
+  supprimé. L'interface le rappelle au moment de le créer.
+- **Le compte d'administration peut tout faire sur les crédits** : si son mot de passe fuit, change-le
+  tout de suite (`python manage.py set-admin-password <identifiant>`), ce qui ferme ses sessions.
 - `sslmode=require` chiffre la connexion à la base mais ne vérifie pas le certificat ; `verify-full` le fait.
 - La sécurité repose sur la confidentialité de `SECRET_KEY`, `OPENAI_API_KEY` et `DATABASE_URL` :
   ne les mets **jamais** dans le code ni dans Git (`.env` est dans `.gitignore`).

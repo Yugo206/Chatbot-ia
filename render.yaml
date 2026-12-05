@@ -24,3 +24,7 @@ services:
         value: gpt-6-luna
       - key: GLOBAL_DAILY_CREDIT_LIMIT
         value: "500"
+      - key: ADMIN_SESSION_MINUTES
+        value: "60"
+      - key: SHARE_TTL_DAYS
+        value: "30"

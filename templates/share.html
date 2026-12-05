@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#0b1120">
+{% if state == "waking" %}<meta http-equiv="refresh" content="5">{% endif %}
+<title>{% if state == "ok" %}Conversation partagée{% elif state == "missing" %}Lien introuvable{% else %}Un instant…{% endif %} · Chatbot Pro</title>
+<link rel="icon" href="{{ url_for('static', filename='icons/favicon.svg') }}" type="image/svg+xml">
+<link rel="icon" href="{{ url_for('static', filename='icons/favicon-32.png') }}" sizes="32x32" type="image/png">
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% if state == "ok" %}
+<script src="{{ url_for('static', filename='vendor/marked-18.4.0.umd.js') }}" defer></script>
+<script src="{{ url_for('static', filename='vendor/purify-3.5.1.min.js') }}" defer></script>
+<script src="{{ url_for('static', filename='markdown.js') }}" defer></script>
+<script src="{{ url_for('static', filename='share.js') }}" defer></script>
+{% endif %}
+</head>
+
+<body class="share-page">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3v5h5M9 13h6M9 17h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M21 16l-5-5-9 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.6 6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<header class="share-header">
+  <a class="brand" href="/">
+    <img src="{{ url_for('static', filename='icons/favicon.svg') }}" alt="" width="28" height="28">
+    <span>Chatbot Pro</span>
+  </a>
+  {% if state == "ok" %}
+  <button id="copyLinkBtn" class="btn ghost small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copier le lien</button>
+  {% endif %}
+</header>
+
+<main class="share-main">
+{% if state == "ok" %}
+  <div class="share-intro">
+    <h1>Conversation partagée</h1>
+    <p class="muted small">{{ share.messages|length }} message{{ "s" if share.messages|length > 1 }} · partagée le {{ created }} · lien valable jusqu'au {{ expires }}</p>
+  </div>
+  <div id="shareMessages" class="messages share-messages">
+  {% for m in share.messages %}
+    {% if m.role == "user" %}
+    <div class="msg user">
+      <div class="user-wrap">
+        {% if m.attachments %}
+        <div class="msg-attachments">
+          {% for a in m.attachments %}
+          <span class="msg-file" title="Pièce jointe (non partagée)"><svg class="icon" aria-hidden="true"><use href="#i-{{ 'image' if a.kind == 'image' else 'file' }}"/></svg><span>{{ a.name }}</span></span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if m.content %}<div class="bubble">{{ m.content }}</div>{% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="msg bot">
+      <div class="avatar"></div>
+      <div class="body"><div class="content plain" data-markdown>{{ m.content }}</div></div>
+    </div>
+    {% endif %}
+  {% endfor %}
+  </div>
+  <p class="share-footer muted small">
+    Copie figée d'une conversation avec un assistant IA : les réponses peuvent contenir des erreurs.
+    Les photos et fichiers joints ne sont jamais partagés (seul leur nom apparaît).
+  </p>
+{% elif state == "missing" %}
+  <div class="share-state">
+    <h1>Ce lien n'existe pas ou a expiré</h1>
+    <p class="muted">Les liens publics sont valables un temps limité, et leur auteur peut les supprimer à tout moment.
+      Demande à la personne qui te l'a envoyé d'en créer un nouveau.</p>
+    <a class="btn primary" href="/">Aller sur Chatbot Pro</a>
+  </div>
+{% else %}
+  <div class="share-state">
+    <h1>Un instant…</h1>
+    <p class="muted">Le serveur se réveille (il se met en veille quand personne ne l'utilise).
+      La page se recharge toute seule dans quelques secondes.</p>
+  </div>
+{% endif %}
+</main>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

@@ -12,18 +12,27 @@
         userBtn: $("userBtn"), userMenu: $("userMenu"), userInitial: $("userInitial"), userName: $("userName"),
         menuInfo: $("menuInfo"), logoutBtn: $("logoutBtn"),
         menuCopyBtn: $("menuCopyBtn"), menuPrintBtn: $("menuPrintBtn"), menuShareBtn: $("menuShareBtn"),
+        menuCreditsBtn: $("menuCreditsBtn"), menuLinksBtn: $("menuLinksBtn"), themeOptions: $("themeOptions"),
         offlineBanner: $("offlineBanner"),
         chat: $("chat"), welcome: $("welcome"), welcomeTitle: $("welcomeTitle"), demoHelp: $("demoHelp"),
         attachHelp: $("attachHelp"), messages: $("messages"), scrollDown: $("scrollDown"), dropOverlay: $("dropOverlay"),
         composer: $("composer"), input: $("msg"), sendBtn: $("sendBtn"), stopBtn: $("stopBtn"),
-        attachBtn: $("attachBtn"), fileInput: $("fileInput"), attachTray: $("attachTray"),
+        attachBtn: $("attachBtn"), fileInput: $("fileInput"), attachTray: $("attachTray"), micBtn: $("micBtn"),
+        editBanner: $("editBanner"), editBannerText: $("editBannerText"), editCancelBtn: $("editCancelBtn"),
         counter: $("counter"), composerHint: $("composerHint"), costHint: $("costHint"),
         composerMeta: document.querySelector(".composer-meta"),
         selectionBar: $("selectionBar"), selectionCount: $("selectionCount"), selectAllBtn: $("selectAllBtn"),
         selCopyBtn: $("selCopyBtn"), selPrintBtn: $("selPrintBtn"), selShareBtn: $("selShareBtn"), selCancelBtn: $("selCancelBtn"),
         shareDialog: $("shareDialog"), shareSummary: $("shareSummary"), shareNativeBtn: $("shareNativeBtn"),
         shareCopyBtn: $("shareCopyBtn"), shareDownloadBtn: $("shareDownloadBtn"), shareMailBtn: $("shareMailBtn"),
-        shareCloseBtn: $("shareCloseBtn"),
+        shareCloseBtn: $("shareCloseBtn"), shareOptions: $("shareOptions"), shareLinkBtn: $("shareLinkBtn"),
+        shareLinkHint: $("shareLinkHint"), shareLinkResult: $("shareLinkResult"), shareLinkUrl: $("shareLinkUrl"),
+        shareLinkCopyBtn: $("shareLinkCopyBtn"), shareLinkNote: $("shareLinkNote"), shareLinkOpen: $("shareLinkOpen"),
+        shareLinkSendBtn: $("shareLinkSendBtn"),
+        creditsDialog: $("creditsDialog"), creditsBalance: $("creditsBalance"), packList: $("packList"),
+        packHowto: $("packHowto"), paymentInfo: $("paymentInfo"), codeForm: $("codeForm"), codeInput: $("codeInput"),
+        codeBtn: $("codeBtn"), codeMessage: $("codeMessage"), creditsCloseBtn: $("creditsCloseBtn"),
+        linksDialog: $("linksDialog"), linksList: $("linksList"), linksCloseBtn: $("linksCloseBtn"),
         toasts: $("toasts"), srStatus: $("srStatus"), printArea: $("printArea"),
     };
 
@@ -38,6 +47,10 @@
         controller: null,
         credits: { message: 1, image: 1, chars_per_credit: 20000 },
         attach: { enabled: false, max_per_message: 4, max_image_mb: 10, max_document_mb: 5, accept: "", formats: "" },
+        packs: [],
+        payment: "",
+        share: { ttl_days: 30, max_links: 50 },
+        edit: null,          // question en cours de modification : { row, id }
     };
 
     // =================================================================== utilitaires DOM
@@ -76,7 +89,24 @@
         return b;
     }
 
-    const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+    const plural = (n, word) => `${n.toLocaleString("fr-FR")} ${word}${n > 1 ? "s" : ""}`;
+    const euros = (cents) => (cents % 100
+        ? `${(cents / 100).toFixed(2).replace(".", ",")} €`
+        : `${(cents / 100).toLocaleString("fr-FR")} €`);
+    const shortDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+
+    // Fenêtres (<dialog>) : ouverture, fermeture, clic à côté pour fermer
+    function showDialog(dialog) {
+        if (dialog.open) return;
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "");
+    }
+
+    function hideDialog(dialog) {
+        if (!dialog.open) return;
+        if (typeof dialog.close === "function") dialog.close();
+        else dialog.removeAttribute("open");
+    }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     function toast(text, kind = "info", ms = 3500) {
@@ -115,61 +145,9 @@
             : `${Math.max(1, Math.round(bytes / 1024))} Ko`;
     }
 
-    // =================================================================== rendu Markdown sécurisé
+    // =================================================================== rendu Markdown sécurisé (markdown.js)
 
-    const escapeHtml = (s) => String(s)
-        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
-    // Le HTML brut écrit par l'IA est affiché comme du texte (jamais interprété),
-    // et les images Markdown sont remplacées par leur description (pas de pixel espion).
-    marked.use({
-        gfm: true,
-        breaks: true,
-        renderer: {
-            html(token) { return escapeHtml(token.text ?? token.raw ?? ""); },
-            image(token) { return escapeHtml(token.text || ""); },
-        },
-    });
-
-    // Les liens écrits par l'IA s'ouvrent dans un nouvel onglet, sans accès à cette page
-    DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-        if (node.tagName === "A") {
-            node.setAttribute("target", "_blank");
-            node.setAttribute("rel", "noopener noreferrer nofollow");
-        }
-    });
-
-    // 1) Markdown -> HTML, 2) PUIS nettoyage par DOMPurify
-    function renderMarkdown(text) {
-        return DOMPurify.sanitize(marked.parse(text, { async: false }), {
-            FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "img", "video", "audio", "iframe"],
-            FORBID_ATTR: ["style"],
-        });
-    }
-
-    // Ajoute un en-tête (langage + bouton Copier) aux blocs de code, et un défilement aux tableaux
-    function enhance(container) {
-        container.querySelectorAll("pre > code").forEach((code) => {
-            const pre = code.parentElement;
-            if (pre.parentElement.classList.contains("codeblock")) return;
-            const wrap = el("div", "codeblock");
-            const head = el("div", "codeblock-head");
-            const lang = (code.className.match(/language-([\w+#-]+)/) || [])[1] || "code";
-            head.appendChild(el("span", "", lang));
-            const copy = button("Copier", "copy", "copy-code");
-            copy.setAttribute("aria-label", "Copier le code");
-            head.appendChild(copy);
-            pre.replaceWith(wrap);
-            wrap.append(head, pre);
-        });
-        container.querySelectorAll("table").forEach((table) => {
-            if (table.parentElement.classList.contains("table-wrap")) return;
-            const wrap = el("div", "table-wrap");
-            table.replaceWith(wrap);
-            wrap.appendChild(table);
-        });
-    }
+    const { render: renderMarkdown, enhance } = window.ChatMarkdown;
 
     // =================================================================== erreurs compréhensibles
 
@@ -213,6 +191,9 @@
         ai_error: "Problème avec l'IA",
         conversation_too_long: "Conversation trop longue",
         interrupted: "Réponse interrompue",
+        edit_unavailable: "Modification impossible",
+        share_unavailable: "Lien impossible",
+        share_limit: "Trop de liens",
     };
     const INFO_CODES = new Set(["user_rate_limited", "too_many_requests", "daily_limit", "queue_full", "queue_timeout",
         "busy_reply", "quota_exhausted", "not_enough_credits", "message_too_long", "conversation_too_long",
@@ -292,17 +273,25 @@
         state.model = data.model || "";
         if (data.credits) state.credits = data.credits;
         if (data.attachments) state.attach = data.attachments;
+        if (Array.isArray(data.packs)) state.packs = data.packs;
+        if (typeof data.payment === "string") state.payment = data.payment;
+        if (data.share) state.share = data.share;
         els.demoBadge.hidden = !state.demo;
         els.demoHelp.hidden = !state.demo;
         els.attachBtn.hidden = !state.attach.enabled;
         els.attachHelp.hidden = !state.attach.enabled;
         els.fileInput.accept = state.attach.accept || "";
+        els.micBtn.hidden = !Recognition;
         updateCounter();
     }
 
     function showLogin(notice = "", kind = "info") {
         abortCurrent();
         endSelection();
+        cancelEdit({ clear: true, focus: false });
+        stopSpeech();
+        stopDictation();
+        for (const d of document.querySelectorAll("dialog[open]")) hideDialog(d);
         els.app.hidden = true;
         els.login.hidden = false;
         els.loginError.hidden = true;
@@ -326,7 +315,7 @@
         clearMessages();
         try {
             const { data: conv } = await api("/conversation");
-            restoreConversation(conv.messages || []);
+            restoreConversation(conv);
         } catch (err) {
             if (err.code === "session_expired") return showLogin(err.message);
             toast("Ta conversation précédente n'a pas pu être rechargée.", "error");
@@ -394,9 +383,11 @@
         els.quota.classList.toggle("is-empty", n === 0);
         const empty = n === 0;
         els.input.disabled = empty;
+        els.micBtn.disabled = empty;
         els.input.placeholder = empty
-            ? "Tu n'as plus de crédits. Demande à l'administrateur de t'en ajouter."
+            ? "Tu n'as plus de crédits : touche le compteur en haut pour recharger."
             : "Pose ta question…";
+        if (els.creditsDialog.open) updateBalance();
         updateCost();
     }
 
@@ -441,8 +432,43 @@
 
     function clearMessages() {
         endSelection();
+        cancelEdit({ clear: true, focus: false });
+        stopSpeech();
         els.messages.replaceChildren();
         updateWelcome();
+    }
+
+    // Messages affichés (sans les séparateurs de résumé)
+    const messageRows = () => [...els.messages.children].filter((row) => rowInfo.has(row));
+
+    function rowById(id) {
+        return messageRows().find((row) => rowInfo.get(row).id === id) || null;
+    }
+
+    function setRowId(row, id) {
+        const info = rowInfo.get(row);
+        if (!info || !id) return;
+        info.id = id;
+        if (info.bot) info.bot.id = id;
+        const edit = row.querySelector(".edit-action");
+        if (edit) edit.hidden = false;
+    }
+
+    function nextMessage(row) {
+        let next = row.nextElementSibling;
+        while (next && !rowInfo.has(next)) next = next.nextElementSibling;
+        return next;
+    }
+
+    // Séparateur : « l'IA a résumé ce qui précède » (un seul, à l'endroit le plus récent)
+    function addSummaryDivider(afterId, text) {
+        els.messages.querySelectorAll(".summary-divider").forEach((d) => d.remove());
+        const box = el("details", "summary-divider");
+        box.appendChild(el("summary", "", "📝 L'IA a résumé ce qui précède pour garder le fil de la conversation"));
+        if (text) box.appendChild(el("p", "", text));
+        const row = afterId ? rowById(afterId) : null;
+        if (row) row.after(box);
+        else els.messages.prepend(box);
     }
 
     function isNearBottom() {
@@ -485,7 +511,7 @@
         return list;
     }
 
-    function addUserMessage(text, attachments = []) {
+    function addUserMessage(text, attachments = [], id = null) {
         const row = el("div", "msg user");
         const wrap = el("div", "user-wrap");
         if (attachments.length) wrap.appendChild(attachmentList(attachments));
@@ -496,10 +522,14 @@
             const ok = await copyText(text || attachments.map((a) => a.name).join(", "));
             toast(ok ? "Message copié !" : "Impossible de copier automatiquement. Sélectionne le texte à la main.", ok ? "ok" : "error");
         });
-        actions.appendChild(copy);
+        const edit = iconButton("edit", "Modifier cette question", "mini-action edit-action");
+        edit.hidden = true;     // possible une fois la question enregistrée par le serveur
+        edit.addEventListener("click", () => startEdit(row));
+        actions.append(edit, copy);
         wrap.appendChild(actions);
         row.appendChild(wrap);
-        rowInfo.set(row, { role: "user", text, attachments: attachments.map(({ name, kind }) => ({ name, kind })) });
+        rowInfo.set(row, { role: "user", text, attachments: attachments.map(({ name, kind }) => ({ name, kind })), id: null });
+        if (id) setRowId(row, id);
         els.messages.appendChild(row);
         updateWelcome();
         scrollToBottom(true);
@@ -511,6 +541,7 @@
             this.text = "";
             this.notices = [];
             this.failed = false;
+            this.id = null;
             this.root = el("div", "msg bot");
             rowInfo.set(this.root, { role: "assistant", bot: this });
             this.root.appendChild(el("div", "avatar"));
@@ -578,10 +609,24 @@
             print.title = "Imprimer ou enregistrer en PDF (tu peux ajouter d'autres messages)";
             print.addEventListener("click", () => startSelection("print", this.exchangeRows()));
             const share = button("Partager", "share");
-            share.title = "Partager (tu peux ajouter d'autres messages)";
+            share.title = "Partager ou créer un lien (tu peux ajouter d'autres messages)";
             share.addEventListener("click", () => startSelection("share", this.exchangeRows()));
             actions.append(copy, print, share);
+            if (synth) {
+                this.listenBtn = button("Écouter", "speaker");
+                this.listenBtn.title = "Lire cette réponse à voix haute";
+                this.listenBtn.setAttribute("aria-pressed", "false");
+                this.listenBtn.addEventListener("click", () => toggleSpeech(this));
+                actions.appendChild(this.listenBtn);
+            }
             this.body.appendChild(actions);
+        }
+
+        setSpeaking(on) {
+            if (!this.listenBtn) return;
+            this.listenBtn.replaceChildren(icon(on ? "stop" : "speaker"), document.createTextNode(on ? "Arrêter" : "Écouter"));
+            this.listenBtn.setAttribute("aria-pressed", String(on));
+            this.listenBtn.classList.toggle("is-active", on);
         }
 
         fail(err, onRetry) {
@@ -637,6 +682,11 @@
             b.addEventListener("click", () => newConversation(false));
             actions.appendChild(b);
         }
+        if (err.code === "quota_exhausted" || err.code === "not_enough_credits") {
+            const b = button("Recharger mes crédits", "coin", "btn primary small");
+            b.addEventListener("click", openCredits);
+            actions.appendChild(b);
+        }
         if (err.code === "csrf") {
             const b = button("Recharger la page", "retry", "btn secondary small");
             b.addEventListener("click", () => location.reload());
@@ -646,16 +696,63 @@
         return card;
     }
 
-    function restoreConversation(messages) {
-        for (const m of messages) {
+    function restoreConversation(conv) {
+        for (const m of conv.messages || []) {
             if (m.role === "user") {
-                addUserMessage(m.content, m.attachments || []);
+                addUserMessage(m.content, m.attachments || [], m.id);
             } else if (m.role === "assistant") {
                 const bot = new BotMessage();
                 bot.text = m.content;
                 bot.finish();
+                setRowId(bot.root, m.id);
             }
         }
+        if (conv.summary) addSummaryDivider(conv.summary.upto, conv.summary.text);
+    }
+
+    // =================================================================== modifier une question
+
+    function rowsFrom(row) {
+        const rows = [];
+        for (let n = row; n; n = n.nextElementSibling) rows.push(n);
+        return rows;
+    }
+
+    function startEdit(row) {
+        if (state.busy) {
+            toast("Attends la fin de la réponse en cours.");
+            return;
+        }
+        const info = rowInfo.get(row);
+        if (!info || !info.id) return;
+        if (selection.active) endSelection();
+        cancelEdit({ clear: false, focus: false });
+        state.edit = { row, id: info.id };
+        row.classList.add("is-editing");
+        const after = rowsFrom(row).filter((r) => r !== row && rowInfo.has(r)).length;
+        els.editBannerText.textContent = `Tu modifies ta question : ${after > 1
+            ? `sa réponse et les ${after - 1} message${after > 2 ? "s" : ""} suivant${after > 2 ? "s" : ""} seront remplacés`
+            : "sa réponse sera remplacée"}.${info.attachments.length ? " Les pièces jointes d'origine ne sont pas renvoyées." : ""}`;
+        els.editBanner.hidden = false;
+        els.input.value = info.text;
+        autoResize();
+        updateCounter();
+        els.input.focus();
+        els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+        row.scrollIntoView({ block: "nearest" });
+    }
+
+    function cancelEdit({ clear = true, focus = true } = {}) {
+        if (!state.edit) return;
+        state.edit.row.classList.remove("is-editing");
+        state.edit = null;
+        els.editBanner.hidden = true;
+        if (clear) {
+            els.input.value = "";
+            autoResize();
+            updateCounter();
+        }
+        if (focus) els.input.focus();
     }
 
     async function newConversation(confirmFirst = true) {
@@ -844,8 +941,10 @@
 
     async function send(text, retry = null) {
         if (state.busy) return;
+        stopDictation();
         text = text.trim();
         let files, userRow;
+        let editing = null;      // { row, id, replaced: [lignes remplacées] }
         if (retry) {
             ({ files, row: userRow } = retry);
         } else {
@@ -862,12 +961,26 @@
             }
             const cost = state.credits.message + files.reduce((sum, f) => sum + f.credits, 0);
             if (state.remaining === 0) {
-                toast("Tu n'as plus de crédits. Demande à l'administrateur de t'en ajouter.", "error", 5000);
+                toast("Tu n'as plus de crédits : touche le compteur en haut pour recharger.", "error", 5000);
                 return;
             }
             if (state.remaining !== null && cost > state.remaining) {
                 toast(`Ce message coûte ${plural(cost, "crédit")} mais il ne t'en reste que ${state.remaining}. Retire une pièce jointe.`, "error", 6000);
                 return;
+            }
+            if (state.edit) {
+                if (!text) {
+                    toast("Écris ta nouvelle question, ou annule la modification.");
+                    return;
+                }
+                const count = rowsFrom(state.edit.row).filter((r) => rowInfo.has(r)).length - 1;
+                if (!window.confirm(`Remplacer cette question ?\n\n${count > 1 ? `Sa réponse et les ${count - 1} message(s) suivant(s) seront remplacés`
+                    : "Sa réponse sera remplacée"} par la nouvelle réponse. Cela coûte des crédits comme une nouvelle question.`)) {
+                    return;
+                }
+                editing = { ...state.edit, replaced: rowsFrom(state.edit.row) };
+                cancelEdit({ clear: false, focus: false });
+                for (const r of editing.replaced) r.classList.add("is-replaced");
             }
             userRow = addUserMessage(text, files);
             els.input.value = "";
@@ -888,6 +1001,18 @@
             bot.root.remove();
             send(text, { files, row: userRow });
         };
+        // Modification ratée ou arrêtée : rien n'a changé sur le serveur, on remet tout comme avant
+        const rollbackEdit = (message) => {
+            bot.root.remove();
+            userRow.remove();
+            for (const r of editing.replaced) r.classList.remove("is-replaced");
+            startEdit(editing.row);
+            els.input.value = text;
+            autoResize();
+            updateCounter();
+            toast(`Ta question n'a pas été modifiée. ${message}`, "error", 7000);
+            refreshQuota();
+        };
 
         const handle = (data) => {
             switch (data.type) {
@@ -899,6 +1024,13 @@
                 bot.setStatus(data.position <= 1
                     ? "Tu es le prochain dans la file d'attente..."
                     : `File d'attente : ${data.position} personnes devant toi...`);
+                break;
+            case "summarizing":
+                bot.setStatus("Je résume le début de la conversation pour garder le fil...");
+                break;
+            case "summary":
+                addSummaryDivider(data.upto, data.text);
+                bot.setStatus(files.length ? "L'IA regarde tes pièces jointes..." : "L'IA réfléchit...");
                 break;
             case "generating":
                 phase = "generating";
@@ -914,12 +1046,25 @@
                 break;
             case "done":
                 finished = true;
+                if (editing) {
+                    if (data.ids) for (const r of editing.replaced) r.remove();
+                    else for (const r of editing.replaced) r.classList.remove("is-replaced");
+                    editing = null;
+                }
                 bot.finish();
+                if (data.ids) {
+                    setRowId(userRow, data.ids.user);
+                    setRowId(bot.root, data.ids.assistant);
+                }
                 setQuota(data.messages_restants);
                 announce("Réponse terminée.");
                 break;
             case "error":
                 finished = true;
+                if (editing) {
+                    rollbackEdit(data.content);
+                    break;
+                }
                 bot.fail(new AppError(data.code || "ai_error", data.content, { retryable: data.retryable }), again);
                 if (data.code === "ai_no_credit" || data.code === "ai_config") {
                     toast("Le problème vient de la configuration du chatbot, pas de ton message.", "info", 6000);
@@ -932,6 +1077,7 @@
 
         try {
             const body = { message: text, attachments: files.map((f) => f.id) };
+            if (editing) body.edit = editing.id;
             const { res } = await api("/stream", { method: "POST", body, signal: controller.signal });
             // Lecture du flux avec un tampon : un événement coupé en deux par le réseau est recollé, pas perdu
             const reader = res.body.getReader();
@@ -953,7 +1099,9 @@
                     }
                 }
             }
-            if (!finished) {
+            if (!finished && editing) {
+                rollbackEdit("La connexion a été coupée avant la fin de la réponse.");
+            } else if (!finished) {
                 if (bot.text) {
                     bot.finish();
                     bot.notice("La connexion a été coupée avant la fin de la réponse.");
@@ -963,7 +1111,9 @@
                 refreshQuota();
             }
         } catch (err) {
-            if (err.name === "AbortError") {
+            if (err.name === "AbortError" && editing) {
+                rollbackEdit("Tu as arrêté la réponse.");
+            } else if (err.name === "AbortError") {
                 if (bot.text) {
                     bot.finish();
                     bot.notice("Tu as arrêté la réponse.");
@@ -977,7 +1127,10 @@
                 refreshQuota();
             } else {
                 const appErr = err instanceof AppError ? err : networkError();
-                if (bot.text) {
+                if (editing) {
+                    rollbackEdit(appErr.message);
+                    if (appErr.code === "edit_unavailable") cancelEdit({ clear: false });
+                } else if (bot.text) {
                     bot.finish();
                     bot.notice("La connexion a été coupée avant la fin de la réponse.");
                 } else {
@@ -1003,22 +1156,22 @@
     }
 
     function selectableRows() {
-        return [...els.messages.children].filter(isSelectable);
+        return messageRows().filter(isSelectable);
     }
 
     // Sélection proposée par défaut : tout, sauf les questions restées sans réponse (erreur)
     function defaultRows() {
         return selectableRows().filter((row) => {
-            const next = row.nextElementSibling;
+            const next = nextMessage(row);
             return !(rowInfo.get(row).role === "user" && next && !isSelectable(next));
         });
     }
 
     function itemOf(row) {
         const info = rowInfo.get(row);
-        if (info.role === "user") return { role: "user", text: info.text, attachments: info.attachments, notices: [] };
+        if (info.role === "user") return { role: "user", text: info.text, attachments: info.attachments, notices: [], id: info.id };
         const bot = info.bot;
-        return { role: "assistant", text: bot.text, notices: bot.notices, failed: bot.failed, attachments: [] };
+        return { role: "assistant", text: bot.text, notices: bot.notices, failed: bot.failed, attachments: [], id: bot.id };
     }
 
     function selectedItems() {
@@ -1039,11 +1192,12 @@
             return;
         }
         if (selection.active) endSelection();
+        cancelEdit({ clear: true, focus: false });
         selection.active = true;
         selection.action = action;
         selection.rows = new Set(preselect || defaultRows());
         document.body.classList.add("is-selecting");
-        for (const row of els.messages.children) {
+        for (const row of messageRows()) {
             if (!isSelectable(row)) {
                 row.classList.add("is-unselectable");
                 continue;
@@ -1061,6 +1215,7 @@
         }
         els.composer.hidden = true;
         els.composerMeta.hidden = true;
+        els.editBanner.hidden = true;
         els.selectionBar.hidden = false;
         updateSelection();
         const first = [...selection.rows][0];
@@ -1161,15 +1316,64 @@
         els.shareSummary.textContent = `${plural(items.length, "message")} · le texte seulement`
             + (attachments ? " (les pièces jointes ne sont pas incluses)." : ".");
         els.shareNativeBtn.hidden = typeof navigator.share !== "function";
-        if (typeof els.shareDialog.showModal === "function") els.shareDialog.showModal();
-        else els.shareDialog.setAttribute("open", "");
-        (els.shareNativeBtn.hidden ? els.shareCopyBtn : els.shareNativeBtn).focus();
+        const linkable = items.filter((it) => it.id).length;
+        els.shareLinkBtn.disabled = linkable === 0;
+        els.shareLinkHint.textContent = linkable === 0
+            ? "Pas possible pour ces messages : ils n'ont pas été enregistrés (réponse interrompue ou conversation expirée)"
+            : `Une adresse courte : toute personne qui l'a pourra lire ces messages, pendant ${state.share.ttl_days} jours ou jusqu'à ce que tu le supprimes`
+              + (linkable < items.length ? ` (${linkable} message${linkable > 1 ? "s" : ""} sur ${items.length})` : "");
+        els.shareOptions.hidden = false;
+        els.shareLinkResult.hidden = true;
+        showDialog(els.shareDialog);
+        (els.shareNativeBtn.hidden ? els.shareLinkBtn.disabled ? els.shareCopyBtn : els.shareLinkBtn : els.shareNativeBtn).focus();
     }
 
     function closeShare(done = false) {
-        if (els.shareDialog.open) els.shareDialog.close();
+        hideDialog(els.shareDialog);
         if (done) endSelection();
     }
+
+    els.shareLinkBtn.addEventListener("click", async () => {
+        const ids = shareItems.filter((it) => it.id).map((it) => it.id);
+        if (!ids.length) return;
+        els.shareLinkBtn.disabled = true;
+        try {
+            const { data } = await api("/shares", { method: "POST", body: { ids } });
+            const url = new URL(data.path, location.origin).href;
+            els.shareLinkUrl.value = url;
+            els.shareLinkOpen.href = url;
+            const expires = shortDate.format(new Date(data.expires_at));
+            els.shareLinkNote.textContent = `${plural(data.count, "message")} · valable jusqu'au ${expires}`
+                + (data.missing ? ` · ${data.missing} message(s) non inclus (pas enregistrés)` : "")
+                + " · tu peux le supprimer quand tu veux : menu (ton nom, en haut) → « Mes liens publics ».";
+            els.shareLinkSendBtn.hidden = typeof navigator.share !== "function";
+            els.shareOptions.hidden = true;
+            els.shareLinkResult.hidden = false;
+            endSelection();
+            els.shareLinkCopyBtn.focus();
+            els.shareLinkUrl.select();
+            announce("Lien public créé.");
+        } catch (err) {
+            if (err.code === "session_expired") {
+                closeShare();
+                return showLogin(err.message);
+            }
+            toast(err.message, "error", 7000);
+        } finally {
+            els.shareLinkBtn.disabled = false;
+        }
+    });
+    els.shareLinkCopyBtn.addEventListener("click", async () => {
+        const ok = await copyText(els.shareLinkUrl.value);
+        toast(ok ? "Lien copié : colle-le où tu veux !" : "Copie impossible : sélectionne le lien à la main.", ok ? "ok" : "error");
+    });
+    els.shareLinkSendBtn.addEventListener("click", async () => {
+        try {
+            await navigator.share({ title: shareTitle, url: els.shareLinkUrl.value });
+        } catch (err) {
+            if (err.name !== "AbortError") toast("Le partage n'a pas fonctionné. Copie le lien à la place.", "error");
+        }
+    });
 
     const shareTitle = "Conversation avec Chatbot Pro";
 
@@ -1209,9 +1413,318 @@
         closeShare(true);
     });
     els.shareCloseBtn.addEventListener("click", () => closeShare());
-    els.shareDialog.addEventListener("click", (e) => {
-        if (e.target === els.shareDialog) closeShare();   // clic à côté de la fenêtre
+
+    // =================================================================== crédits : packs et code prépayé
+
+    function updateBalance() {
+        els.creditsBalance.textContent = state.remaining === null ? ""
+            : state.remaining === 0 ? "Tu n'as plus de crédits."
+                : `Il te reste ${plural(state.remaining, "crédit")}.`;
+    }
+
+    function renderPacks() {
+        els.packList.replaceChildren();
+        for (const pack of state.packs) {
+            const card = el("button", "pack" + (pack.badge ? " is-featured" : ""));
+            card.type = "button";
+            card.dataset.pack = pack.id;
+            card.setAttribute("aria-pressed", "false");
+            if (pack.badge) card.appendChild(el("span", "pack-badge", pack.badge));
+            const emoji = el("span", "pack-emoji", pack.emoji || "🪙");
+            emoji.setAttribute("aria-hidden", "true");
+            card.append(emoji, el("strong", "pack-name", pack.name), el("span", "pack-credits", plural(pack.credits, "crédit")),
+                el("span", "pack-price", euros(pack.price_cents)));
+            card.appendChild(el("span", "pack-bonus", pack.bonus ? `+${pack.bonus} % offerts` : "Pour essayer"));
+            card.addEventListener("click", () => choosePack(pack, card));
+            els.packList.appendChild(card);
+        }
+    }
+
+    function choosePack(pack, card) {
+        for (const c of els.packList.children) c.setAttribute("aria-pressed", String(c === card));
+        els.packHowto.textContent = `Pack ${pack.name} : donne ${euros(pack.price_cents)} à l'administrateur en lui `
+            + `indiquant ton identifiant « ${state.username} ». Il te remet un code de ${plural(pack.credits, "crédit")} `
+            + "à entrer juste en dessous.";
+        els.packHowto.hidden = false;
+    }
+
+    function showCodeMessage(text, kind) {
+        els.codeMessage.textContent = text;
+        els.codeMessage.className = "field-hint " + (kind === "ok" ? "ok" : "warn");
+        els.codeMessage.hidden = false;
+    }
+
+    function openCredits() {
+        closeMenu();
+        renderPacks();
+        updateBalance();
+        els.paymentInfo.textContent = state.payment;
+        els.packHowto.hidden = true;
+        els.codeMessage.hidden = true;
+        showDialog(els.creditsDialog);
+        els.codeInput.focus();
+    }
+
+    els.codeForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const code = els.codeInput.value.trim();
+        if (!code) {
+            showCodeMessage("Entre le code que tu as reçu (12 caractères, par exemple K7QF-M2XP-9WHT).", "error");
+            els.codeInput.focus();
+            return;
+        }
+        els.codeBtn.disabled = true;
+        els.codeBtn.textContent = "Vérification…";
+        try {
+            const { data } = await api("/codes/redeem", { method: "POST", body: { code } });
+            setQuota(data.messages_restants);
+            updateBalance();
+            els.codeInput.value = "";
+            showCodeMessage(`Code accepté : +${plural(data.credits, "crédit")} (pack ${data.pack}). Bonne discussion !`, "ok");
+            toast(`+${plural(data.credits, "crédit")} ajoutés !`, "ok");
+            announce(`Code accepté. Il te reste ${plural(data.messages_restants, "crédit")}.`);
+        } catch (err) {
+            if (err.code === "session_expired") {
+                hideDialog(els.creditsDialog);
+                return showLogin(err.message);
+            }
+            showCodeMessage(err.message, "error");
+            els.codeInput.select();
+        } finally {
+            els.codeBtn.disabled = false;
+            els.codeBtn.textContent = "Valider";
+        }
     });
+    els.creditsCloseBtn.addEventListener("click", () => hideDialog(els.creditsDialog));
+    els.quota.addEventListener("click", openCredits);
+    els.menuCreditsBtn.addEventListener("click", openCredits);
+
+    // =================================================================== mes liens publics
+
+    function renderLinks(shares) {
+        els.linksList.replaceChildren();
+        if (!shares.length) {
+            els.linksList.appendChild(el("li", "links-empty muted",
+                "Aucun lien public pour l'instant. Pour en créer un : Partager → « Créer un lien public »."));
+            return;
+        }
+        for (const s of shares) {
+            const url = new URL(`/p/${s.id}`, location.origin).href;
+            const li = el("li", "link-item");
+            const info = el("div", "link-info");
+            info.append(el("strong", "", s.preview || "(pièces jointes seulement)"),
+                el("small", "muted", `${plural(s.count, "message")} · créé le ${shortDate.format(new Date(s.created_at))}`
+                    + ` · expire le ${shortDate.format(new Date(s.expires_at))} · ${plural(s.views, "vue")}`));
+            const actions = el("div", "link-item-actions");
+            const copy = iconButton("copy", "Copier le lien", "icon-btn");
+            copy.addEventListener("click", async () => {
+                const ok = await copyText(url);
+                toast(ok ? "Lien copié !" : "Copie impossible.", ok ? "ok" : "error");
+            });
+            const open = el("a", "icon-btn");
+            open.href = url;
+            open.target = "_blank";
+            open.rel = "noopener noreferrer";
+            open.title = "Ouvrir le lien";
+            open.setAttribute("aria-label", "Ouvrir le lien");
+            open.appendChild(icon("external"));
+            const remove = iconButton("trash", "Supprimer ce lien", "icon-btn danger");
+            remove.addEventListener("click", async () => {
+                if (!window.confirm("Supprimer ce lien ?\nPlus personne ne pourra l'ouvrir.")) return;
+                try {
+                    await api(`/shares/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+                    li.remove();
+                    toast("Lien supprimé.", "ok");
+                    if (!els.linksList.children.length) renderLinks([]);
+                } catch (err) {
+                    toast(err.message, "error", 6000);
+                }
+            });
+            actions.append(copy, open, remove);
+            li.append(info, actions);
+            els.linksList.appendChild(li);
+        }
+    }
+
+    async function openLinks() {
+        closeMenu();
+        els.linksList.replaceChildren(el("li", "links-empty muted", "Chargement…"));
+        showDialog(els.linksDialog);
+        try {
+            const { data } = await api("/shares");
+            renderLinks(data.shares);
+        } catch (err) {
+            if (err.code === "session_expired") {
+                hideDialog(els.linksDialog);
+                return showLogin(err.message);
+            }
+            els.linksList.replaceChildren(el("li", "links-empty", err.message));
+        }
+    }
+
+    els.menuLinksBtn.addEventListener("click", openLinks);
+    els.linksCloseBtn.addEventListener("click", () => hideDialog(els.linksDialog));
+
+    // Clic à côté d'une fenêtre : on la ferme
+    for (const dialog of [els.shareDialog, els.creditsDialog, els.linksDialog]) {
+        dialog.addEventListener("click", (e) => { if (e.target === dialog) hideDialog(dialog); });
+    }
+
+    // =================================================================== voix : dictée et lecture
+
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    const synth = "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function" ? window.speechSynthesis : null;
+    const dictation = { rec: null };
+
+    const DICTATION_ERRORS = {
+        "not-allowed": "Autorise l'accès au micro (icône dans la barre d'adresse) pour dicter ton message.",
+        "service-not-allowed": "La dictée vocale n'est pas disponible dans ce navigateur.",
+        "audio-capture": "Aucun micro détecté. Branche ou active un micro, puis réessaie.",
+        "network": "La dictée vocale a besoin d'internet. Vérifie ta connexion.",
+        "no-speech": "Je n'ai rien entendu. Touche le micro et parle tout de suite.",
+        "language-not-supported": "La dictée en français n'est pas disponible dans ce navigateur.",
+    };
+
+    function setRecording(on) {
+        els.micBtn.classList.toggle("is-recording", on);
+        els.micBtn.setAttribute("aria-pressed", String(on));
+        els.micBtn.setAttribute("aria-label", on ? "Arrêter la dictée" : "Dicter ton message");
+        els.micBtn.title = on ? "Arrêter la dictée" : "Dicter ton message (la reconnaissance vocale est faite par ton navigateur)";
+    }
+
+    function stopDictation() {
+        if (dictation.rec) dictation.rec.stop();
+    }
+
+    function toggleDictation() {
+        if (!Recognition) return;
+        if (dictation.rec) {
+            stopDictation();
+            return;
+        }
+        const rec = new Recognition();
+        rec.lang = "fr-FR";
+        rec.interimResults = true;
+        rec.continuous = true;
+        const base = els.input.value.trim() ? els.input.value.replace(/\s*$/, " ") : "";
+        let finalText = "";
+        rec.onresult = (e) => {
+            let interim = "";
+            for (let i = e.resultIndex; i < e.results.length; i += 1) {
+                const result = e.results[i];
+                if (result.isFinal) finalText += result[0].transcript;
+                else interim += result[0].transcript;
+            }
+            els.input.value = (base + finalText + interim).replace(/^\s+/, "").slice(0, state.maxChars);
+            autoResize();
+            updateCounter();
+        };
+        rec.onerror = (e) => {
+            if (e.error !== "aborted") toast(DICTATION_ERRORS[e.error] || "La dictée vocale s'est arrêtée. Réessaie.", "error", 6000);
+        };
+        rec.onend = () => {
+            if (dictation.rec !== rec) return;
+            dictation.rec = null;
+            setRecording(false);
+            els.input.focus();
+        };
+        try {
+            rec.start();
+        } catch (_) {
+            toast("La dictée vocale n'a pas pu démarrer. Réessaie.", "error");
+            return;
+        }
+        dictation.rec = rec;
+        setRecording(true);
+        announce("Dictée en cours : parle, puis touche le micro pour arrêter.");
+    }
+
+    els.micBtn.addEventListener("click", toggleDictation);
+
+    const speech = { bot: null };
+
+    function speakableText(bot) {
+        const box = document.createElement("div");
+        box.innerHTML = renderMarkdown(bot.text);   // nettoyé par DOMPurify, jamais affiché
+        box.querySelectorAll("pre").forEach((n) => n.replaceWith(" (bloc de code) "));
+        box.querySelectorAll("table").forEach((n) => n.replaceWith(" (tableau) "));
+        box.querySelectorAll("li, p, h1, h2, h3, h4, br").forEach((n) => n.append(" "));
+        return box.textContent.replace(/\s+/g, " ").trim();
+    }
+
+    // Les longs textes sont lus phrase par phrase (certains navigateurs coupent les lectures trop longues)
+    function speechChunks(text) {
+        const parts = [];
+        let current = "";
+        for (const sentence of text.split(/(?<=[.!?…:;])\s+/)) {
+            if (current && (current + " " + sentence).length > 220) {
+                parts.push(current);
+                current = sentence;
+            } else {
+                current = current ? `${current} ${sentence}` : sentence;
+            }
+        }
+        if (current) parts.push(current);
+        return parts;
+    }
+
+    function frenchVoice() {
+        const voices = synth.getVoices();
+        return voices.find((v) => v.lang === "fr-FR" && v.localService)
+            || voices.find((v) => (v.lang || "").toLowerCase().startsWith("fr")) || null;
+    }
+
+    function stopSpeech() {
+        if (!speech.bot) return;
+        const bot = speech.bot;
+        speech.bot = null;
+        if (synth) synth.cancel();
+        bot.setSpeaking(false);
+    }
+
+    function toggleSpeech(bot) {
+        if (!synth) return;
+        if (speech.bot === bot) {
+            stopSpeech();
+            return;
+        }
+        stopSpeech();
+        const parts = speechChunks(speakableText(bot));
+        if (!parts.length) return;
+        speech.bot = bot;
+        bot.setSpeaking(true);
+        const voice = frenchVoice();
+        parts.forEach((part, i) => {
+            const utterance = new SpeechSynthesisUtterance(part);
+            utterance.lang = "fr-FR";
+            if (voice) utterance.voice = voice;
+            utterance.onerror = (e) => {
+                if (speech.bot !== bot) return;
+                if (e.error !== "interrupted" && e.error !== "canceled") toast("La lecture à voix haute ne marche pas sur cet appareil.", "error");
+                stopSpeech();
+            };
+            if (i === parts.length - 1) utterance.onend = () => { if (speech.bot === bot) stopSpeech(); };
+            synth.speak(utterance);
+        });
+    }
+
+    // =================================================================== thème
+
+    function updateThemeButtons() {
+        const choice = window.ChatTheme.get();
+        for (const b of els.themeOptions.querySelectorAll("[data-theme-choice]")) {
+            b.setAttribute("aria-checked", String(b.dataset.themeChoice === choice));
+        }
+    }
+
+    els.themeOptions.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-theme-choice]");
+        if (!b) return;
+        window.ChatTheme.set(b.dataset.themeChoice);
+        updateThemeButtons();
+    });
+    document.addEventListener("chat-theme", updateThemeButtons);
+    updateThemeButtons();
 
     // =================================================================== impression
 
@@ -1363,11 +1876,15 @@
         updateCounter();
     });
     els.stopBtn.addEventListener("click", abortCurrent);
+    els.editCancelBtn.addEventListener("click", () => cancelEdit());
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
-            if (els.shareDialog.open) return;   // la fenêtre de partage gère Échap elle-même
+            if (document.querySelector("dialog[open]")) return;   // les fenêtres gèrent Échap elles-mêmes
             if (selection.active) endSelection();
+            if (state.edit && !state.busy) cancelEdit();
             if (state.busy) abortCurrent();
+            stopDictation();
+            stopSpeech();
             closeMenu();
         }
     });

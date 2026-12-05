@@ -1,0 +1,205 @@
+/* =====================================================================
+   Chatbot Pro — espace d'administration (s'appuie sur style.css et ses thèmes)
+   ===================================================================== */
+
+:root {
+    --chart-bar: #e76624;        /* couleur validée (contraste et luminosité) sur les fonds sombres */
+    --chart-grid: rgba(148, 163, 184, 0.18);
+    --chart-axis: rgba(148, 163, 184, 0.45);
+}
+:root[data-theme="light"] {
+    --chart-bar: #ea580c;        /* validée sur fond blanc */
+    --chart-grid: rgba(15, 23, 42, 0.08);
+    --chart-axis: rgba(15, 23, 42, 0.3);
+}
+:root[data-theme="contrast"] {
+    --chart-grid: rgba(255, 255, 255, 0.3);
+    --chart-axis: #ffffff;
+}
+
+.admin-page { min-height: 100%; }
+.admin-shield {
+    width: 56px;
+    height: 56px;
+    display: grid;
+    place-items: center;
+    border-radius: 16px;
+    color: var(--on-accent);
+    background: var(--accent-grad);
+}
+.admin-shield .icon { width: 30px; height: 30px; }
+.admin-badge { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+
+.admin-app { min-height: 100%; display: flex; flex-direction: column; }
+.admin-app .topbar { position: sticky; top: 0; }
+.admin-app .topbar a.btn { color: var(--text); text-decoration: none; }
+
+.admin-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 18px 0;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    background: var(--bg);
+}
+.admin-tabs button {
+    flex: none;
+    padding: 10px 14px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 600;
+}
+.admin-tabs button:hover { color: var(--text); }
+.admin-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+.admin-main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 22px 18px 48px; }
+.admin-panel { display: grid; gap: 18px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-head h1 { font-size: 1.4rem; }
+
+.admin-card, .chart-card {
+    margin: 0;
+    padding: 18px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+.admin-card h2 { font-size: 1.05rem; }
+.admin-card p { margin: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.filter { width: auto; min-width: 220px; padding: 8px 12px; }
+select {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+/* Tuiles de chiffres clés */
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.kpi {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+}
+.kpi-label { font-size: 0.82rem; color: var(--muted); }
+.kpi-value { font-size: 1.6rem; font-weight: 650; line-height: 1.2; }
+.kpi-note { font-size: 0.8rem; color: var(--muted); }
+
+/* Graphique */
+.chart-card { position: relative; }
+.chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.chart-head figcaption { display: grid; gap: 2px; }
+.chart { width: 100%; min-height: 220px; }
+.chart-svg { display: block; overflow: visible; }
+.chart-svg .grid { stroke: var(--chart-grid); stroke-width: 1; }
+.chart-svg .baseline { stroke: var(--chart-axis); stroke-width: 1; }
+.chart-svg .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-svg .value-label { fill: var(--text); font-size: 11px; font-weight: 700; }
+.chart-svg .mark { fill: var(--chart-bar); transition: opacity 0.12s; }
+.chart-svg .hit { fill: transparent; }
+.chart-svg .bar { outline: none; cursor: default; }
+.chart-svg .bar:hover .hit, .chart-svg .bar:focus .hit { fill: var(--hover); }
+.chart-svg .bar:focus-visible .hit { stroke: var(--accent-2); stroke-width: 2; }
+.chart-tooltip {
+    position: absolute;
+    z-index: 3;
+    display: grid;
+    gap: 1px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    font-size: 0.8rem;
+    pointer-events: none;
+    white-space: nowrap;
+}
+.chart-tooltip strong { font-size: 0.95rem; }
+.chart-tooltip span { color: var(--muted); }
+
+/* Tableaux */
+.admin-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.admin-table th, .admin-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.admin-table .wrap { white-space: normal; min-width: 180px; }
+.admin-table th { font-size: 0.78rem; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.admin-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.admin-table tbody tr:hover { background: var(--hover); }
+.admin-table code { font-size: 0.84rem; }
+.empty { padding: 6px 0; }
+.code-status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; border: 1px solid var(--border); white-space: nowrap; }
+.code-status.is-active { color: var(--accent-2); border-color: var(--accent-2-border); }
+.code-status.is-used { color: var(--ok); border-color: var(--ok-border); }
+.code-status.is-cancelled { color: var(--muted); text-decoration: line-through; }
+.credit-controls { display: flex; gap: 6px; align-items: center; }
+.credit-controls input { width: 92px; padding: 6px 8px; }
+.btn.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger-border); }
+
+/* Formulaires */
+.form-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: end; }
+.form-grid h2, .form-grid .span-all, .form-grid .result-box { grid-column: 1 / -1; }
+.form-grid label { display: grid; gap: 6px; font-size: 0.85rem; font-weight: 600; min-width: 0; }
+.form-grid select { width: 100%; min-width: 0; padding: 11px 12px; font-weight: 400; }
+.form-grid .btn { height: 44px; }
+.result-box {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+}
+.secret-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.secret-row code { font-size: 1rem; font-weight: 700; padding: 3px 8px; border-radius: 8px; background: var(--surface); user-select: all; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.new-codes { border-color: var(--accent-border); }
+.codes-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.codes-list li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px dashed var(--accent-border); }
+.codes-list code { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.06em; user-select: all; }
+
+@media (max-width: 640px) {
+    .admin-main { padding: 16px 10px 40px; }
+    .admin-tabs { padding: 6px 8px 0; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .kpi { padding: 12px; }
+    .kpi-value { font-size: 1.3rem; }
+    .filter { min-width: 0; width: 100%; }
+    .admin-card, .chart-card { padding: 14px; }
+    .chart-head { flex-direction: column; }
+}
+
+/* Cartes de codes à imprimer et découper */
+.print-cards { display: none; }
+@media print {
+    body.printing-cards > :not(.print-cards) { display: none !important; }
+    body.printing-cards { background: #fff !important; color: #111827; }
+    body.printing-cards .print-cards {
+        display: grid !important;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8mm;
+    }
+    .print-card {
+        break-inside: avoid;
+        border: 1px dashed #6b7280;
+        border-radius: 4mm;
+        padding: 6mm;
+        font-family: Arial, sans-serif;
+        color: #111827;
+    }
+    .print-card p { margin: 0 0 2mm; }
+    .print-card-brand { font-size: 9pt; color: #6b7280; }
+    .print-card-credits { font-size: 16pt; font-weight: 700; }
+    .print-card-code { font: 700 18pt "Courier New", monospace; letter-spacing: 1.5pt; padding: 2mm 0; }
+    .print-card-help { font-size: 8.5pt; color: #374151; }
+}

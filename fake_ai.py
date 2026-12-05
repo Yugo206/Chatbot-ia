@@ -114,7 +114,8 @@ class FakeOpenAI:
 
     Réglages pour les tests : words, delay, fail_on_create (nom d'erreur), fail_after
     (nombre de morceaux avant une coupure), reject_params (paramètres refusés),
-    forbid_stream (streaming interdit), finish_reason.
+    forbid_stream (streaming interdit), finish_reason, fail_summary (erreur pendant
+    un résumé de conversation).
     """
 
     def __init__(self):
@@ -126,6 +127,7 @@ class FakeOpenAI:
         self.reject_params = set()
         self.forbid_stream = False
         self.finish_reason = "stop"
+        self.fail_summary = None
         self.calls = []
         self.streams = []
         self._lock = threading.Lock()
@@ -141,6 +143,9 @@ class FakeOpenAI:
         if params.get("stream") and self.forbid_stream:
             raise _status_error(openai.BadRequestError, 400, "Your organization must be verified to stream this model.",
                                 code="unsupported_value", param="stream")
+
+        if messages and messages[0]["role"] == "system" and messages[0]["content"].startswith(SUMMARY_MARKER):
+            return self._summary(messages, params)
 
         question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         images = 0
@@ -184,3 +189,20 @@ class FakeOpenAI:
         stream = FakeStream(self, words, finish_reason, fail_after, error_kind, delay, include_usage)
         self.streams.append(stream)
         return stream
+
+    def _summary(self, messages, params):
+        """Demande de résumé : réponse courte et reconnaissable (jamais en streaming)."""
+        if self.fail_summary:
+            raise make_error(self.fail_summary)
+        text = messages[-1]["content"] if messages else ""
+        count = text.count("\nUtilisateur :") + text.startswith("Utilisateur :")
+        summary = f"Résumé (démo) : {count} question(s) déjà posée(s) plus tôt dans la conversation."
+        message = types.SimpleNamespace(content=summary)
+        return types.SimpleNamespace(
+            choices=[types.SimpleNamespace(message=message, finish_reason="stop")],
+            usage=types.SimpleNamespace(prompt_tokens=30, completion_tokens=12),
+        )
+
+
+# Début de la consigne système des demandes de résumé (voir server.py)
+SUMMARY_MARKER = "Tu résumes des conversations"

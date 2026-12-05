@@ -37,7 +37,8 @@ PASSWORDS = {"alice": "alice-mot-de-passe", "bob": "bob-ancien-mdp", "carol": "c
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
     with db.transaction() as cur:
-        cur.execute("DROP TABLE IF EXISTS users, login_failures, usage_log, daily_usage")
+        cur.execute("DROP TABLE IF EXISTS users, login_failures, usage_log, daily_usage, "
+                    "admins, credit_codes, credit_log, shares")
         # Table "à l'ancienne" : colonne courte et mots de passe en clair, comme avant la correction
         cur.execute("CREATE TABLE users (username VARCHAR(50), mdp VARCHAR(50), message_restant INTEGER)")
     db._schema_ready = False
@@ -53,7 +54,8 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(ai, "_adjustments", {})
     monkeypatch.setattr(server, "stream_queue", server.FairQueue(slots=1, max_waiting=20))
     monkeypatch.setattr(server, "conversations", server.ConversationStore(max_messages=10))
-    for limiter in (server.flood_limiter, server.login_limiter, server.stream_limiter, server.upload_limiter):
+    for limiter in (server.flood_limiter, server.login_limiter, server.stream_limiter, server.upload_limiter,
+                    server.code_limiter, server.share_limiter, server.admin_login_limiter):
         limiter.reset()
     server.attachment_store.clear()
     server._health["at"] = 0.0
@@ -78,6 +80,11 @@ class Browser:
         h = {"X-CSRF-Token": self.csrf}
         h.update(headers or {})
         return self.client.post(path, json=json, headers=h, **kwargs)
+
+    def delete(self, path, headers=None, **kwargs):
+        h = {"X-CSRF-Token": self.csrf}
+        h.update(headers or {})
+        return self.client.delete(path, headers=h, **kwargs)
 
     def login(self, username, password=None):
         r = self.post("/login", json={"username": username, "password": password or PASSWORDS[username]})

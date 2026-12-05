@@ -1,6 +1,7 @@
 """Accès au modèle d'IA : OpenAI en production, ou faux modèle (mode démo et tests).
 
-- `stream_chat()` renvoie la réponse morceau par morceau.
+- `stream_chat()` renvoie la réponse morceau par morceau ; `complete()` d'un seul bloc
+  (pour résumer les longues conversations).
 - Les paramètres s'adaptent tout seuls si un modèle en refuse un (ex. un modèle
   qui ne connaît pas `reasoning_effort`, ou une organisation non vérifiée qui
   n'a pas le droit au streaming) : on réessaie sans, et on s'en souvient.
@@ -187,6 +188,28 @@ def stream_chat(messages, max_output_tokens):
     finally:
         response.close()   # client parti ou erreur : on coupe OpenAI tout de suite (on arrête de payer)
     yield "end", {"finish_reason": finish_reason, **usage}
+
+
+def complete(messages, max_output_tokens):
+    """Réponse d'un seul bloc (pour les résumés). Renvoie (texte, infos). Lève AIError."""
+    model = MODEL
+    for _attempt in range(5):
+        params = _params(model, max_output_tokens)
+        params.pop("stream_options", None)
+        params["stream"] = False
+        try:
+            response = client.chat.completions.create(model=model, messages=messages, **params)
+            break
+        except openai.APIError as exc:
+            if _learn(model, exc):
+                continue
+            raise translate(exc) from exc
+    else:
+        raise AIError("ai_error", "L'IA a refusé la requête à cause d'un problème de configuration. "
+                                  "Préviens l'administrateur.", retryable=False)
+    choice = response.choices[0]
+    text = (choice.message.content or "").strip()
+    return text, {"finish_reason": choice.finish_reason, **_usage(getattr(response, "usage", None))}
 
 
 def _usage(usage):

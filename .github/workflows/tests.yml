@@ -65,6 +65,7 @@ jobs:
       USER_MESSAGES_PER_MINUTE: "100"
       USER_MESSAGES_PER_HOUR: "1000"
       E2E_USER: e2e
+      E2E_ADMIN: gerant-e2e
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -80,10 +81,12 @@ jobs:
         run: |
           echo "SECRET_KEY=$(python -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_ENV"
           echo "E2E_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(18))')" >> "$GITHUB_ENV"
-      - name: Base de données et compte de test
+          echo "E2E_ADMIN_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+      - name: Base de données, compte de test et compte d'administration
         run: |
           python manage.py init-db
           python manage.py create-user "$E2E_USER" --credits 50 --password-env E2E_PASSWORD
+          python manage.py create-admin "$E2E_ADMIN" --password-env E2E_ADMIN_PASSWORD
       - name: Démarrage de l'application (mode démo)
         run: |
           gunicorn -c gunicorn.conf.py server:app > gunicorn.log 2>&1 &

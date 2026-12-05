@@ -3,6 +3,7 @@
 // Prérequis : l'application tourne en mode démo (AI_PROVIDER=fake) avec un compte de test.
 //   BASE_URL=http://localhost:8765 E2E_USER=marie E2E_PASSWORD=... node tests/e2e/ui.mjs
 // Options : SCREENSHOTS=dossier (captures d'écran), PYTHON=chemin vers python (pour manage.py).
+//           E2E_ADMIN + E2E_ADMIN_PASSWORD (compte d'administration) pour tester aussi la page /admin.
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -18,6 +19,8 @@ const USER = process.env.E2E_USER || "marie";
 const PASSWORD = process.env.E2E_PASSWORD;
 const SHOTS = process.env.SCREENSHOTS;
 const PYTHON = process.env.PYTHON || "python";
+const ADMIN = process.env.E2E_ADMIN;
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD;
 if (!PASSWORD) throw new Error("E2E_PASSWORD manquant");
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -26,6 +29,8 @@ function check(name, ok, detail = "") {
     results.push({ name, ok });
     console.log(`${ok ? "OK  " : "FAIL"} ${name}${!ok && detail ? " -> " + detail : ""}`);
 }
+const credits = async (page) => Number((await page.textContent("#quota .quota-short")).trim());
+const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 const manage = (...args) => execFileSync(PYTHON, ["manage.py", ...args], { stdio: "pipe", cwd: ROOT }).toString();
 
 async function shot(page, name) {
@@ -338,7 +343,7 @@ try {
     check("copier la sélection : retour à la saisie", await page.isHidden("#selectionBar") && await page.locator(".msg-check").count() === 0);
 
     await page.locator(".msg.user").first().hover();
-    await page.locator(".msg.user").first().locator(".mini-action").click();
+    await page.locator(".msg.user").first().locator(".mini-action[aria-label='Copier ce message']").click();
     check("copier un message envoyé", (await page.evaluate(() => navigator.clipboard.readText())).includes("internet"));
 
     // Échap annule la sélection
@@ -367,6 +372,47 @@ try {
     await page.click("#selShareBtn");
     await page.click("#shareCopyBtn");
     check("partage : copier le texte", (await page.evaluate(() => navigator.clipboard.readText())).includes("Chatbot Pro :"));
+
+    // ------------------------------------------------------------ lien public (URL courte, 30 jours)
+    await codeBot.locator(".actions button:has-text('Partager')").click();
+    await page.click("#selShareBtn");
+    await page.waitForSelector("#shareDialog[open]");
+    await page.click("#shareLinkBtn");
+    await page.waitForSelector("#shareLinkResult:not([hidden])");
+    const shareUrl = await page.inputValue("#shareLinkUrl");
+    check("lien public : URL courte", new RegExp(`^${BASE}/p/[A-Za-z0-9]{8}$`).test(shareUrl), shareUrl);
+    check("lien public : nombre de messages et date de fin indiqués", /^2 messages · valable jusqu'au/.test(await page.textContent("#shareLinkNote")),
+        await page.textContent("#shareLinkNote"));
+    await page.click("#shareLinkCopyBtn");
+    check("lien public : copié en un clic", (await page.evaluate(() => navigator.clipboard.readText())) === shareUrl);
+    await shot(page, "04d-lien-public");
+    await page.click("#shareCloseBtn");
+    {
+        // Ouvert par quelqu'un qui n'a pas de compte
+        const visitor = await browser.newContext({ serviceWorkers: "block" });
+        const pub = await visitor.newPage();
+        pub.on("pageerror", (e) => consoleErrors.push("pageerror lien public: " + e));
+        pub.on("console", (m) => { if (m.type() === "error") consoleErrors.push("lien public: " + m.text()); });
+        const resp = await pub.goto(shareUrl);
+        check("page publique : ouverte sans compte, non indexée", resp.status() === 200 && (resp.headers()["x-robots-tag"] || "").includes("noindex"));
+        const shared = await pub.locator("#shareMessages").innerText();
+        check("page publique : question et réponse mises en forme", shared.includes("#code") && shared.includes("def est_majeur")
+            && await pub.locator("#shareMessages .msg").count() === 2 && await pub.locator("#shareMessages pre").count() >= 1);
+        check("page publique : rien d'autre de la conversation", !shared.includes("#erreur") && !shared.includes("#long") && !shared.includes("#lent"));
+        await shot(pub, "11-page-publique");
+        await visitor.close();
+    }
+    await page.click("#userBtn");
+    await page.click("#menuLinksBtn");
+    await page.waitForSelector("#linksDialog[open] .link-item");
+    const myLink = page.locator("#linksList .link-item").filter({ has: page.locator(`a[href="${shareUrl}"]`) });
+    check("mes liens publics : le lien est listé avec sa date de fin", await myLink.count() === 1 && (await myLink.innerText()).includes("expire le"));
+    await shot(page, "04e-mes-liens");
+    await myLink.locator("button.danger").click();   // confirmation acceptée
+    await page.waitForFunction((url) => !document.querySelector(`#linksList a[href="${url}"]`), shareUrl);
+    await page.click("#linksCloseBtn");
+    const gone = await page.request.get(shareUrl);
+    check("mes liens publics : supprimé, le lien ne marche plus", gone.status() === 404);
 
     // ------------------------------------------------------------ pièces jointes (contre des crédits)
     check("pièces jointes : bouton trombone + aide", await page.isVisible("#attachBtn"));
@@ -453,6 +499,20 @@ try {
     check("compteur de caractères proche de la limite", (await page.textContent("#counter")).includes(`/ ${max}`));
     await page.fill("#msg", "");
 
+    // ------------------------------------------------------------ résumé automatique des longues conversations
+    // Au-delà de MAX_CONTEXT_MESSAGES (10 par défaut) messages gardés, le début est résumé.
+    // (Les réponses en erreur, coupées ou arrêtées ne sont pas gardées : on complète avec quelques questions.)
+    let extra = 0;
+    while (extra < 4 && await page.locator("#messages .summary-divider").count() === 0) {
+        extra += 1;
+        await ask(page, `Question supplémentaire ${extra}`);
+    }
+    const divider = page.locator("#messages .summary-divider");
+    check("résumé automatique : repère affiché dans la conversation", await divider.count() === 1, `${extra} question(s) en plus`);
+    await divider.locator("summary").click();
+    check("résumé automatique : le résumé se lit en touchant le repère", (await divider.locator("p").innerText()).startsWith("Résumé (démo)"));
+    await shot(page, "05c-resume");
+
     // ------------------------------------------------------------ rechargement : conversation conservée
     const countBefore = await page.locator(".msg.user").count();
     await page.reload();
@@ -460,11 +520,40 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".msg.user").length > 0);
     const restored = await page.locator(".msg.user").count();
     check("rechargement : la conversation réapparaît", restored >= 2 && restored <= countBefore, `${restored}/${countBefore}`);
+    check("rechargement : le repère du résumé est remis à sa place", await page.locator("#messages .summary-divider").count() === 1
+        && await page.evaluate(() => document.querySelector(".summary-divider").previousElementSibling?.classList.contains("msg")));
 
     // ------------------------------------------------------------ nouvelle conversation
     await page.click("#newChatBtn");
     await page.waitForSelector("#welcome:not([hidden])");
     check("nouvelle conversation : tout est remis à zéro", await page.locator(".msg").count() === 0);
+
+    // ------------------------------------------------------------ modifier une question et la renvoyer
+    await ask(page, "Première question");
+    await ask(page, "Deuxième question");
+    const creditsBeforeEdit = await credits(page);
+    const firstQuestion = page.locator(".msg.user").first();
+    await firstQuestion.hover();
+    await firstQuestion.locator(".edit-action").click();
+    check("modifier : la question revient dans la saisie", (await page.inputValue("#msg")) === "Première question"
+        && await page.isVisible("#editBanner") && await firstQuestion.evaluate((n) => n.classList.contains("is-editing")));
+    await page.keyboard.press("Escape");
+    check("modifier : Échap annule", await page.isHidden("#editBanner") && (await page.inputValue("#msg")) === "");
+    await firstQuestion.hover();
+    await firstQuestion.locator(".edit-action").click();
+    await page.fill("#msg", "Question modifiée");
+    await shot(page, "05b-modifier");
+    await page.press("#msg", "Enter");   // confirmation acceptée
+    await page.waitForFunction(() => document.querySelectorAll(".msg.bot").length === 1 && !document.querySelector(".is-replaced")
+        && document.querySelector(".msg.bot .actions"), null, { timeout: 20000 });
+    const questions = await page.locator(".msg.user .bubble").allTextContents();
+    check("modifier : la suite est remplacée par la nouvelle réponse", questions.length === 1 && questions[0] === "Question modifiée", JSON.stringify(questions));
+    check("modifier : coûte 1 crédit, comme une question", creditsBeforeEdit - await credits(page) === 1);
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    await page.waitForSelector(".msg.user");
+    check("modifier : gardé après rechargement", JSON.stringify(await page.locator(".msg.user .bubble").allTextContents()) === '["Question modifiée"]'
+        && await page.locator(".msg.bot").count() === 1);
 
     // ------------------------------------------------------------ quota épuisé
     manage("set-credits", USER, "0");
@@ -472,6 +561,32 @@ try {
     await page.waitForSelector("#app:not([hidden])");
     check("plus de crédits : saisie bloquée avec explication", await page.isDisabled("#msg")
         && (await page.getAttribute("#msg", "placeholder")).includes("plus de crédits"));
+
+    // ------------------------------------------------------------ recharger : packs et code prépayé
+    await page.click("#quota");
+    await page.waitForSelector("#creditsDialog[open]");
+    const packs = await page.locator("#packList .pack").allInnerTexts();
+    check("recharger : les 3 packs avec leur prix", packs.length === 3 && packs[0].includes("100 crédits") && packs[0].includes("1 €")
+        && packs[1].includes("550 crédits") && packs[1].includes("5 €") && /1\s200 crédits/.test(packs[2]) && packs[2].includes("10 €"), JSON.stringify(packs));
+    await page.click(".pack[data-pack='classique']");
+    check("recharger : comment payer (en main propre, avec son identifiant)", (await page.textContent("#packHowto")).includes(`« ${USER} »`));
+    await shot(page, "12-recharger");
+    const generated = manage("generate-codes", "decouverte", "--count", "1").match(/[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/)[0];
+    await page.fill("#codeInput", "ABCD-EFGH-JKMN");
+    await page.click("#codeBtn");
+    await page.waitForSelector("#codeMessage.warn:not([hidden])");
+    check("code inconnu : refusé avec une explication", (await credits(page)) === 0 && (await page.textContent("#codeMessage")).length > 10);
+    await page.fill("#codeInput", generated.toLowerCase().replaceAll("-", " "));   // tapé en minuscules, avec des espaces
+    await page.click("#codeBtn");
+    await page.waitForFunction(() => document.getElementById("codeMessage").textContent.startsWith("Code accepté"));
+    check("code prépayé : crédits ajoutés tout de suite", await credits(page) === 100 && (await page.textContent("#creditsBalance")).includes("100 crédits"));
+    await page.fill("#codeInput", generated);
+    await page.click("#codeBtn");
+    await page.waitForSelector("#codeMessage.warn:not([hidden])");
+    check("code prépayé : utilisable une seule fois", await credits(page) === 100 && (await page.textContent("#codeMessage")).includes("déjà"),
+        await page.textContent("#codeMessage"));
+    await page.click("#creditsCloseBtn");
+    check("code prépayé : on peut de nouveau écrire", await page.isEnabled("#msg"));
 
     // Pas assez de crédits pour les pièces jointes : on le dit AVANT d'envoyer
     manage("set-credits", USER, "2");
@@ -491,6 +606,30 @@ try {
     await page.fill("#msg", "");
     manage("set-credits", USER, "50");
 
+    // ------------------------------------------------------------ thèmes
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    await page.click("#userBtn");
+    await page.click("#themeOptions [data-theme-choice='dark']");
+    check("thème sombre", await theme() === "dark" && await page.getAttribute("#themeOptions [data-theme-choice='dark']", "aria-checked") === "true");
+    await page.click("#themeOptions [data-theme-choice='light']");
+    check("thème clair", await theme() === "light" && await page.getAttribute("#themeOptions [data-theme-choice='light']", "aria-checked") === "true");
+    await page.click("#themeOptions [data-theme-choice='contrast']");
+    const contrastBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    check("thème contraste élevé : fond noir", await theme() === "contrast" && contrastBg === "rgb(0, 0, 0)", contrastBg);
+    await page.click("#userBtn");
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    check("thème : gardé après rechargement", await theme() === "contrast");
+    await shot(page, "13-theme-contraste");
+    await page.click("#userBtn");
+    await page.click("#themeOptions [data-theme-choice='auto']");
+    await page.click("#userBtn");
+    const themeIs = (name) => page.waitForFunction((n) => document.documentElement.dataset.theme === n, name, { timeout: 3000 }).then(() => true, () => false);
+    await page.emulateMedia({ colorScheme: "dark" });
+    const autoDark = await themeIs("dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    check("thème auto : suit le réglage du téléphone/ordinateur", autoDark && await themeIs("light"));
+
     // ------------------------------------------------------------ session expirée
     await page.reload();
     await page.waitForSelector("#app:not([hidden])");
@@ -508,6 +647,63 @@ try {
     await page.click("#logoutBtn");
     await page.waitForSelector("#login:not([hidden])");
     check("déconnexion : message de confirmation", (await page.textContent("#loginNotice")).includes("déconnecté"));
+
+    // ------------------------------------------------------------ voix : dictée et lecture à voix haute
+    // Le micro et la synthèse vocale sont simulés : un navigateur de test n'a ni micro ni haut-parleur
+    {
+        const vctx = await browser.newContext({ serviceWorkers: "block" });
+        await vctx.addInitScript(() => {
+            window.__voice = { started: 0, spoken: [], cancelled: 0 };
+            class FakeRecognition {
+                start() {
+                    window.__voice.started += 1;
+                    window.__voice.lang = this.lang;
+                    setTimeout(() => {
+                        const result = Object.assign([{ transcript: "bonjour depuis le micro" }], { isFinal: true });
+                        this.onresult?.({ resultIndex: 0, results: [result] });
+                    }, 50);
+                }
+                stop() { setTimeout(() => this.onend?.(), 10); }
+                abort() { this.stop(); }
+            }
+            window.SpeechRecognition = FakeRecognition;
+            Object.defineProperty(window, "speechSynthesis", {
+                configurable: true,
+                value: {
+                    speak(u) { window.__voice.spoken.push({ text: u.text, lang: u.lang }); },
+                    cancel() { window.__voice.cancelled += 1; },
+                    getVoices() { return []; },
+                },
+            });
+        });
+        const vpage = await vctx.newPage();
+        vpage.on("pageerror", (e) => consoleErrors.push("pageerror voix: " + e));
+        await vpage.goto(BASE);
+        await vpage.waitForSelector("#login:not([hidden])");
+        await login(vpage);
+        check("dictée : bouton micro visible", await vpage.isVisible("#micBtn"));
+        await vpage.fill("#msg", "Question :");
+        await vpage.click("#micBtn");
+        await vpage.waitForFunction(() => document.getElementById("msg").value.includes("micro"));
+        check("dictée : le texte dicté (en français) s'ajoute à la saisie", (await vpage.inputValue("#msg")) === "Question : bonjour depuis le micro"
+            && await vpage.getAttribute("#micBtn", "aria-pressed") === "true" && await vpage.evaluate(() => window.__voice.lang) === "fr-FR");
+        await shot(vpage, "14-dictee");
+        await vpage.click("#micBtn");
+        await vpage.waitForSelector("#micBtn[aria-pressed='false']");
+        check("dictée : arrêtée d'un clic", await vpage.evaluate(() => window.__voice.started) === 1);
+        const spokenBot = await ask(vpage, "Lis-moi une réponse #code");
+        await spokenBot.locator(".actions button:has-text('Écouter')").click();
+        const spoken = await vpage.evaluate(() => window.__voice.spoken);
+        const listen = spokenBot.locator(".actions button[aria-pressed]");
+        check("lecture à voix haute : la réponse est lue, en français, sans le code", spoken.length >= 1 && spoken.every((u) => u.lang === "fr-FR")
+            && spoken.map((u) => u.text).join(" ").includes("(bloc de code)") && !spoken.map((u) => u.text).join(" ").includes("def est_majeur"),
+            JSON.stringify(spoken).slice(0, 200));
+        check("lecture à voix haute : bouton Arrêter pendant la lecture", (await listen.getAttribute("aria-pressed")) === "true" && (await listen.innerText()).includes("Arrêter"));
+        await listen.click();
+        check("lecture à voix haute : arrêtée d'un clic", (await listen.getAttribute("aria-pressed")) === "false"
+            && await vpage.evaluate(() => window.__voice.cancelled) >= 1);
+        await vctx.close();
+    }
 
     // ------------------------------------------------------------ hébergeur endormi : notre page d'attente
     {
@@ -588,6 +784,113 @@ try {
     }
     await shot(mpage, "07-mobile-conversation");
     await mobile.close();
+
+    // ------------------------------------------------------------ espace d'administration
+    if (!ADMIN || !ADMIN_PASSWORD) {
+        console.log("SKIP espace d'administration (E2E_ADMIN / E2E_ADMIN_PASSWORD non fournis)");
+    } else {
+        const actx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+        await actx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+        const apage = await actx.newPage();
+        apage.on("pageerror", (e) => consoleErrors.push("pageerror admin: " + e));
+        apage.on("console", (m) => { if (m.type() === "error") consoleErrors.push("admin: " + m.text()); });
+        apage.on("dialog", (d) => d.accept());
+        const resp = await apage.goto(`${BASE}/admin`);
+        check("admin : page non indexée", (resp.headers()["x-robots-tag"] || "").includes("noindex"));
+        await apage.waitForSelector("#adminLogin:not([hidden])");
+        await shot(apage, "20-admin-connexion");
+        await apage.fill("#adminUsername", USER);    // un compte utilisateur n'ouvre pas l'administration
+        await apage.fill("#adminPassword", PASSWORD);
+        await apage.click("#adminLoginBtn");
+        await apage.waitForSelector("#adminError:not([hidden])");
+        check("admin : un compte utilisateur est refusé", await apage.isHidden("#adminApp"));
+        await apage.fill("#adminUsername", ADMIN);
+        await apage.fill("#adminPassword", ADMIN_PASSWORD);
+        await apage.click("#adminLoginBtn");
+        await apage.waitForSelector(".kpi");
+        check("admin : connexion, chiffres clés", await apage.locator(".kpi").count() >= 6 && (await apage.textContent("#adminWho")).includes(ADMIN));
+        check("admin : graphique des 30 derniers jours", await apage.locator(".chart-svg .bar").count() === 30);
+        await apage.locator(".chart-svg .bar").last().hover();
+        check("admin : détail d'un jour au survol", await apage.isVisible("#chartTooltip") && (await apage.textContent("#chartTooltip")).includes("crédit"));
+        await apage.click("#chartTableBtn");
+        check("admin : graphique aussi en tableau", await apage.locator("#chartTable tbody tr").count() === 30);
+        await shot(apage, "21-admin-vue-ensemble");
+
+        // Comptes : ajouter des crédits, créer un compte
+        await apage.click("#tab-users");
+        await apage.fill("#userFilter", USER);
+        const userRow = apage.locator("#usersTable tbody tr").filter({ has: apage.locator("td:first-child", { hasText: new RegExp(`^${USER}$`) }) });
+        await userRow.waitFor();
+        const creditsCell = () => userRow.locator("td:nth-child(2)").innerText().then((t) => Number(t.replace(/\D/g, "")));
+        const before = await creditsCell();
+        await userRow.locator("button:has-text('Ajouter')").click();
+        await apage.waitForFunction((b) => {
+            const cell = [...document.querySelectorAll("#usersTable tbody tr")].map((r) => r.children[1]?.textContent.replace(/\D/g, ""));
+            return cell.some((c) => Number(c) === b + 100);
+        }, before);
+        check("admin : ajouter 100 crédits à un compte", await creditsCell() === before + 100);
+        await userRow.locator("button:has-text('Retirer')").click();   // confirmation acceptée
+        await apage.waitForFunction((b) => [...document.querySelectorAll("#usersTable tbody tr")]
+            .some((r) => Number(r.children[1]?.textContent.replace(/\D/g, "")) === b), before);
+        check("admin : retirer des crédits", await creditsCell() === before);
+        const newUser = `e2e-${Date.now().toString(36)}`;
+        await apage.fill("#newUsername", newUser);
+        await apage.fill("#newCredits", "7");
+        await apage.click("#createUserForm button[type=submit]");
+        await apage.waitForSelector("#createUserResult:not([hidden])");
+        const created = await apage.textContent("#createUserResult");
+        check("admin : créer un compte (mot de passe généré)", created.includes(newUser));
+        await apage.fill("#newUsername", ADMIN);
+        await apage.click("#createUserForm button[type=submit]");
+        await apage.waitForSelector(".toast.is-error");
+        check("admin : identifiant de l'administrateur refusé pour un compte", (await apage.textContent(".toast.is-error")).includes("déjà pris"));
+        await shot(apage, "22-admin-comptes");
+
+        // Codes : générer, puis annuler
+        await apage.click("#tab-codes");
+        await apage.selectOption("#codePack", "classique");
+        await apage.fill("#codeCount", "2");
+        await apage.click("#codesForm button[type=submit]");
+        await apage.waitForSelector("#newCodes:not([hidden])");
+        const newCodes = await apage.locator("#newCodesList code").allTextContents();
+        check("admin : 2 codes générés et affichés une fois", newCodes.length === 2 && newCodes.every((c) => /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c)), newCodes.join(","));
+        await apage.click("#copyCodesBtn");
+        check("admin : copier les codes", (await apage.evaluate(() => navigator.clipboard.readText())).includes(newCodes[1]));
+        const codeRow = apage.locator("#codesTable tbody tr", { hasText: newCodes[0].slice(-4) });
+        check("admin : la liste ne montre que la fin du code", await codeRow.count() === 1 && !(await apage.textContent("#codesTable")).includes(newCodes[0]));
+        await codeRow.locator("button:has-text('Annuler')").click();   // confirmation acceptée
+        await apage.waitForFunction((hint) => ![...document.querySelectorAll("#codesTable tbody tr")].some((r) => r.textContent.includes(hint)), newCodes[0].slice(-4));
+        check("admin : code annulé (retiré des codes à remettre)", true);
+        await shot(apage, "23-admin-codes");
+        await apage.click("#tab-shares");
+        await apage.waitForSelector("#sharesTable table, #sharesTable .empty");
+        check("admin : liste des liens publics", true);
+
+        await apage.click("#adminLogoutBtn");
+        await apage.waitForSelector("#adminLogin:not([hidden])");
+        check("admin : déconnexion", (await apage.request.get(`${BASE}/admin/api/users`)).status() === 401);
+        await actx.close();
+
+        // Sur téléphone : rien ne déborde de l'écran
+        const amobile = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
+        const am = await amobile.newPage();
+        am.on("pageerror", (e) => consoleErrors.push("pageerror admin mobile: " + e));
+        await am.goto(`${BASE}/admin`);
+        await am.fill("#adminUsername", ADMIN);
+        await am.fill("#adminPassword", ADMIN_PASSWORD);
+        await am.click("#adminLoginBtn");
+        await am.waitForSelector(".kpi");
+        let fits = await noOverflow(am);
+        for (const tab of ["users", "codes", "shares"]) {
+            await am.click(`#tab-${tab}`);
+            await am.waitForSelector(`#panel-${tab}:not([hidden]) .admin-card`);
+            await am.waitForTimeout(200);
+            fits = fits && await noOverflow(am);
+        }
+        check("admin mobile : pas de débordement horizontal", fits);
+        await shot(am, "24-admin-mobile");
+        await amobile.close();
+    }
 
     // Erreurs console attendues : celles provoquées exprès (401, 429, 502, réseau coupé, hors ligne)
     const unexpected = consoleErrors.filter((e) => !/Failed to load resource|net::ERR_/.test(e));

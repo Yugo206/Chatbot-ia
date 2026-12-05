@@ -4,6 +4,8 @@ Ces structures servent à la fluidité et à absorber les rafales de requêtes
 avant qu'elles ne touchent la base. La sécurité "qui compte" (quota, plafond
 global, tentatives de connexion) est vérifiée dans PostgreSQL (voir db.py).
 """
+import itertools
+import secrets
 import threading
 import time
 from collections import OrderedDict, deque
@@ -108,7 +110,12 @@ class FairQueue:
 
 
 class ConversationStore:
-    """Historique récent de chaque utilisateur, borné en taille et en durée."""
+    """Historique récent de chaque utilisateur, borné en taille et en durée.
+
+    Chaque message a un identifiant aléatoire (pour le modifier, le partager...)
+    et un numéro d'ordre interne. Un résumé peut couvrir le début de la
+    conversation : il remplace, pour l'IA, les messages trop anciens.
+    """
 
     def __init__(self, max_messages, max_users=1000, ttl=2 * 3600):
         self.max_messages = max_messages
@@ -117,30 +124,114 @@ class ConversationStore:
         self._data = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, username):
-        now = time.monotonic()
-        with self._lock:
-            item = self._data.get(username)
-            if item is None:
-                return []
-            stamp, messages = item
-            if now - stamp > self.ttl:
-                del self._data[username]
-                return []
-            return list(messages)  # copie : personne ne modifie l'historique stocké par erreur
+    # ------------------------------------------------------------ lecture
 
-    def append(self, username, user_message, assistant_message, attachments=None):
-        """attachments : liste de {"name", "kind"} (les fichiers eux-mêmes ne sont jamais gardés)."""
-        user_entry = {"role": "user", "content": user_message}
+    def _live(self, username, now):
+        item = self._data.get(username)
+        if item is None:
+            return None
+        if now - item["stamp"] > self.ttl:
+            del self._data[username]
+            return None
+        return item
+
+    @staticmethod
+    def _public(message):
+        entry = {"id": message["id"], "role": message["role"], "content": message["content"]}
+        if message.get("attachments"):
+            entry["attachments"] = [dict(a) for a in message["attachments"]]
+        return entry
+
+    def get(self, username):
+        """Messages visibles (copies) : id, role, content[, attachments]."""
+        with self._lock:
+            item = self._live(username, time.monotonic())
+            return [self._public(m) for m in item["messages"]] if item else []
+
+    def snapshot(self, username):
+        """État complet (copies), y compris les numéros d'ordre internes et le résumé."""
+        with self._lock:
+            item = self._live(username, time.monotonic())
+            if item is None:
+                return {"messages": [], "summary": None, "summary_upto": None, "epoch": None}
+            return {"messages": [dict(m) for m in item["messages"]], "summary": item["summary"],
+                    "summary_upto": item["summary_upto"], "epoch": item["epoch"]}
+
+    def public(self, username):
+        """Pour réafficher la conversation : messages + où s'arrête le résumé (id du dernier message résumé)."""
+        snap = self.snapshot(username)
+        summary = None
+        if snap["summary"]:
+            upto = snap["summary_upto"]
+            last = next((m["id"] for m in snap["messages"] if m["seq"] == upto), None)
+            summary = {"upto": last, "text": snap["summary"]}
+        return {"messages": [self._public(m) for m in snap["messages"]], "summary": summary}
+
+    def find(self, username, message_id):
+        with self._lock:
+            item = self._live(username, time.monotonic())
+            if item:
+                for m in item["messages"]:
+                    if m["id"] == message_id:
+                        return dict(m)
+        return None
+
+    def pick(self, username, ids):
+        """Messages demandés, dans l'ordre de la conversation (les identifiants inconnus sont ignorés)."""
+        wanted = set(ids)
+        with self._lock:
+            item = self._live(username, time.monotonic())
+            return [self._public(m) for m in item["messages"] if m["id"] in wanted] if item else []
+
+    # ------------------------------------------------------------ écriture
+
+    def append(self, username, user_message, assistant_message, attachments=None, replace_from=None):
+        """Ajoute une question et sa réponse. Renvoie leurs identifiants (question, réponse).
+
+        attachments : liste de {"name", "kind"} (les fichiers eux-mêmes ne sont jamais gardés).
+        replace_from : identifiant d'une question modifiée ; elle et tout ce qui suit sont remplacés.
+        """
+        user_entry = {"id": secrets.token_hex(6), "seq": next(_sequence), "role": "user", "content": user_message}
         if attachments:
             user_entry["attachments"] = [{"name": a["name"], "kind": a["kind"]} for a in attachments]
+        bot_entry = {"id": secrets.token_hex(6), "seq": next(_sequence), "role": "assistant", "content": assistant_message}
         with self._lock:
-            _, messages = self._data.pop(username, (0, []))
-            messages = messages + [user_entry, {"role": "assistant", "content": assistant_message}]
-            self._data[username] = (time.monotonic(), messages[-self.max_messages:])
+            item = self._live(username, time.monotonic())
+            if item is None:
+                item = {"messages": [], "summary": None, "summary_upto": None, "epoch": next(_sequence)}
+            else:
+                del self._data[username]
+            messages = item["messages"]
+            if replace_from is not None:
+                cut = next((i for i, m in enumerate(messages) if m["id"] == replace_from), None)
+                if cut is not None:
+                    first_removed = messages[cut]["seq"]
+                    messages = messages[:cut]
+                    item["epoch"] = next(_sequence)   # un résumé en cours de calcul ne s'appliquera pas
+                    if item["summary_upto"] is not None and item["summary_upto"] >= first_removed:
+                        item["summary"] = item["summary_upto"] = None   # il résumait des messages remplacés
+            item["messages"] = (messages + [user_entry, bot_entry])[-self.max_messages:]
+            item["stamp"] = time.monotonic()
+            self._data[username] = item
             while len(self._data) > self.max_users:
                 self._data.popitem(last=False)
+        return user_entry["id"], bot_entry["id"]
+
+    def set_summary(self, username, text, upto_seq, epoch):
+        """Enregistre un résumé couvrant les messages jusqu'à `upto_seq`, si la conversation n'a pas changé entre-temps."""
+        with self._lock:
+            item = self._live(username, time.monotonic())
+            if item is None or item["epoch"] != epoch:
+                return False
+            if item["summary_upto"] is not None and item["summary_upto"] >= upto_seq:
+                return False
+            item["summary"] = text
+            item["summary_upto"] = upto_seq
+            return True
 
     def forget(self, username):
         with self._lock:
             self._data.pop(username, None)
+
+
+_sequence = itertools.count(1)

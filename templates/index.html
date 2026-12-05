@@ -11,11 +11,14 @@
 <link rel="icon" href="{{ url_for('static', filename='icons/favicon-32.png') }}" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
 <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<!-- Thème appliqué avant l'affichage (pas de flash de couleurs) -->
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='wait.css') }}">
 <!-- Bibliothèques servies par le site lui-même, versions figées (pas de CDN) -->
 <script src="{{ url_for('static', filename='vendor/marked-18.4.0.umd.js') }}" defer></script>
 <script src="{{ url_for('static', filename='vendor/purify-3.5.1.min.js') }}" defer></script>
+<script src="{{ url_for('static', filename='markdown.js') }}" defer></script>
 <script src="{{ url_for('static', filename='wait.js') }}" defer></script>
 <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
@@ -41,6 +44,13 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.7 0-2.5 1-2.5 2s1 1.6 2.5 2c1.5.4 2.5 1 2.5 2s-.8 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-select" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12.5l3 3 5-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.6 6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 6v12" stroke="currentColor" stroke-width="2" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2.3-1.6M2 9.5a15 15 0 0 1 4.4-2.8M22 9.5A15 15 0 0 0 11 5.1M12 20h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -84,7 +94,7 @@
       <span id="demoBadge" class="badge" title="Les réponses sont simulées : aucune vraie IA n'est appelée" hidden>Mode démo</span>
     </div>
     <div class="topbar-actions">
-      <span id="quota" class="pill" title="Crédits restants : 1 message = 1 crédit, chaque pièce jointe en ajoute"></span>
+      <button id="quota" class="pill" type="button" aria-haspopup="dialog" title="Crédits restants (1 message = 1 crédit) : clique pour recharger"></button>
       <button id="newChatBtn" class="btn ghost" type="button" title="Commencer une nouvelle conversation">
         <svg class="icon"><use href="#i-plus"/></svg><span class="label">Nouvelle conversation</span>
       </button>
@@ -94,9 +104,20 @@
         </button>
         <div id="userMenu" class="menu" role="menu" hidden>
           <p id="menuInfo" class="menu-info"></p>
+          <button id="menuCreditsBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-coin"/></svg>Recharger mes crédits</button>
           <button id="menuCopyBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-copy"/></svg>Copier des messages…</button>
           <button id="menuPrintBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-print"/></svg>Imprimer ou PDF…</button>
           <button id="menuShareBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-share"/></svg>Partager…</button>
+          <button id="menuLinksBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-link"/></svg>Mes liens publics</button>
+          <div class="menu-section">
+            <p class="menu-label" id="themeLabel">Thème</p>
+            <div id="themeOptions" class="theme-options" role="radiogroup" aria-labelledby="themeLabel">
+              <button type="button" role="radio" data-theme-choice="auto" aria-checked="false" title="Suit le réglage de ton appareil">Auto</button>
+              <button type="button" role="radio" data-theme-choice="dark" aria-checked="false">Sombre</button>
+              <button type="button" role="radio" data-theme-choice="light" aria-checked="false">Clair</button>
+              <button type="button" role="radio" data-theme-choice="contrast" aria-checked="false" title="Contraste élevé : texte plus lisible">Contraste</button>
+            </div>
+          </div>
           <button id="logoutBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-logout"/></svg>Se déconnecter</button>
         </div>
       </div>
@@ -143,6 +164,11 @@
       </div>
     </div>
 
+    <div id="editBanner" class="edit-banner" role="status" hidden>
+      <svg class="icon"><use href="#i-edit"/></svg>
+      <span id="editBannerText"></span>
+      <button id="editCancelBtn" class="link-btn" type="button">Annuler</button>
+    </div>
     <form id="composer" class="composer" autocomplete="off">
       <ul id="attachTray" class="attach-tray" aria-label="Pièces jointes" hidden></ul>
       <div class="composer-row">
@@ -150,6 +176,7 @@
         <input id="fileInput" type="file" multiple hidden>
         <label class="sr-only" for="msg">Ton message</label>
         <textarea id="msg" rows="1" placeholder="Pose ta question…" maxlength="1000"></textarea>
+        <button id="micBtn" class="attach-btn mic-btn" type="button" aria-label="Dicter ton message" aria-pressed="false" title="Dicter ton message (la reconnaissance vocale est faite par ton navigateur)" hidden><svg class="icon"><use href="#i-mic"/></svg></button>
         <button id="sendBtn" class="send-btn" type="submit" aria-label="Envoyer" title="Envoyer (Entrée)"><svg class="icon"><use href="#i-send"/></svg></button>
         <button id="stopBtn" class="send-btn stop" type="button" aria-label="Arrêter la réponse" title="Arrêter la réponse (Échap)" hidden><svg class="icon"><use href="#i-stop"/></svg></button>
       </div>
@@ -168,13 +195,57 @@
   <div class="dialog-card">
     <h2 id="shareTitle">Partager</h2>
     <p id="shareSummary" class="muted small"></p>
-    <div class="share-options">
+    <div id="shareOptions" class="share-options">
+      <button id="shareLinkBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">🔗</span><span><strong>Créer un lien public</strong><small id="shareLinkHint">Une adresse courte : toute personne qui l'a pourra lire ces messages, jusqu'à ce que tu le supprimes</small></span></button>
       <button id="shareNativeBtn" class="share-option" type="button" hidden><span class="share-emoji" aria-hidden="true">📤</span><span><strong>Envoyer…</strong><small>WhatsApp, Messages, e-mail… selon ton appareil</small></span></button>
       <button id="shareCopyBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">📋</span><span><strong>Copier le texte</strong><small>Pour le coller où tu veux</small></span></button>
       <button id="shareDownloadBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">💾</span><span><strong>Télécharger</strong><small>Fichier texte (.md) qui s'ouvre partout</small></span></button>
       <button id="shareMailBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">✉️</span><span><strong>Par e-mail</strong><small>Ouvre ta messagerie avec le texte prêt</small></span></button>
     </div>
+    <div id="shareLinkResult" class="share-link-result" hidden>
+      <label for="shareLinkUrl">Ton lien public</label>
+      <div class="link-row">
+        <input id="shareLinkUrl" type="text" readonly>
+        <button id="shareLinkCopyBtn" class="btn primary small" type="button"><svg class="icon"><use href="#i-copy"/></svg>Copier</button>
+      </div>
+      <p id="shareLinkNote" class="muted small"></p>
+      <div class="link-actions">
+        <a id="shareLinkOpen" class="btn secondary small" href="#" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-external"/></svg>Ouvrir</a>
+        <button id="shareLinkSendBtn" class="btn secondary small" type="button" hidden><svg class="icon"><use href="#i-share"/></svg>Envoyer…</button>
+      </div>
+    </div>
     <button id="shareCloseBtn" class="btn ghost small block" type="button">Fermer</button>
+  </div>
+</dialog>
+
+<!-- ============ Crédits : packs et code prépayé ============ -->
+<dialog id="creditsDialog" class="dialog" aria-labelledby="creditsTitle">
+  <div class="dialog-card wide">
+    <h2 id="creditsTitle">Recharger mes crédits</h2>
+    <p id="creditsBalance" class="muted small"></p>
+    <div id="packList" class="packs" role="group" aria-label="Packs de crédits"></div>
+    <p id="packHowto" class="pack-howto" role="status" hidden></p>
+    <p id="paymentInfo" class="muted small"></p>
+    <form id="codeForm" class="code-form" novalidate>
+      <label for="codeInput"><svg class="icon"><use href="#i-ticket"/></svg>J'ai un code</label>
+      <div class="link-row">
+        <input id="codeInput" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX-XXXX" inputmode="text">
+        <button id="codeBtn" class="btn primary small" type="submit">Valider</button>
+      </div>
+      <p id="codeMessage" class="field-hint" role="status" hidden></p>
+    </form>
+    <p class="muted small">1 question = 1 crédit. Une photo ou un document en ajoutent un peu (le coût s'affiche avant l'envoi).</p>
+    <button id="creditsCloseBtn" class="btn ghost small block" type="button">Fermer</button>
+  </div>
+</dialog>
+
+<!-- ============ Mes liens publics ============ -->
+<dialog id="linksDialog" class="dialog" aria-labelledby="linksTitle">
+  <div class="dialog-card wide">
+    <h2 id="linksTitle">Mes liens publics</h2>
+    <p class="muted small">Toute personne qui a le lien peut lire ces messages (sans photos ni fichiers). Supprime un lien pour le couper aussitôt.</p>
+    <ul id="linksList" class="links-list"></ul>
+    <button id="linksCloseBtn" class="btn ghost small block" type="button">Fermer</button>
   </div>
 </dialog>
 

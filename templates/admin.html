@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b1120">
+<title>Administration · Chatbot Pro</title>
+<link rel="icon" href="{{ url_for('static', filename='icons/favicon.svg') }}" type="image/svg+xml">
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+<script src="{{ url_for('static', filename='admin.js') }}" defer></script>
+</head>
+
+<body class="admin-page">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><rect x="7" y="14" width="10" height="6" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<!-- ============ Connexion administrateur ============ -->
+<main id="adminLogin" class="login" hidden>
+  <form id="adminLoginForm" class="login-card" novalidate>
+    <div class="login-brand">
+      <span class="admin-shield"><svg class="icon"><use href="#i-shield"/></svg></span>
+      <h1>Administration</h1>
+      <p class="muted">Espace réservé. Les tentatives sont limitées et enregistrées.</p>
+    </div>
+    <div id="adminNotice" class="notice" role="status" hidden></div>
+    <label for="adminUsername">Identifiant administrateur</label>
+    <input id="adminUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+    <label for="adminPassword">Mot de passe</label>
+    <div class="password-field">
+      <input id="adminPassword" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <button id="adminTogglePassword" class="icon-btn" type="button" aria-label="Afficher le mot de passe" aria-pressed="false"><svg class="icon"><use href="#i-eye"/></svg></button>
+    </div>
+    <div id="adminError" class="form-error" role="alert" hidden></div>
+    <button id="adminLoginBtn" class="btn primary block" type="submit">Se connecter</button>
+    <p class="muted small center">Pas de compte ? Il se crée depuis ton ordinateur :<br><code>python manage.py create-admin &lt;identifiant&gt;</code></p>
+  </form>
+</main>
+
+<!-- ============ Tableau de bord ============ -->
+<div id="adminApp" class="admin-app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <img src="{{ url_for('static', filename='icons/favicon.svg') }}" alt="" width="32" height="32">
+      <span class="brand-name">Chatbot Pro</span>
+      <span class="badge admin-badge">Administration</span>
+      <span id="adminDemo" class="badge" hidden>Mode démo</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="adminWho" class="muted small label"></span>
+      <a class="btn ghost" href="/" title="Ouvrir le chat (déconnecte l'administration dans ce navigateur)"><svg class="icon"><use href="#i-external"/></svg><span class="label">Le chat</span></a>
+      <button id="adminLogoutBtn" class="btn ghost" type="button"><svg class="icon"><use href="#i-logout"/></svg><span class="label">Se déconnecter</span></button>
+    </div>
+  </header>
+
+  <nav class="admin-tabs" role="tablist" aria-label="Sections">
+    <button id="tab-overview" role="tab" type="button" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Vue d'ensemble</button>
+    <button id="tab-users" role="tab" type="button" aria-selected="false" aria-controls="panel-users" data-tab="users" tabindex="-1">Comptes</button>
+    <button id="tab-codes" role="tab" type="button" aria-selected="false" aria-controls="panel-codes" data-tab="codes" tabindex="-1">Codes</button>
+    <button id="tab-shares" role="tab" type="button" aria-selected="false" aria-controls="panel-shares" data-tab="shares" tabindex="-1">Liens publics</button>
+  </nav>
+
+  <main class="admin-main">
+    <!-- Vue d'ensemble -->
+    <section id="panel-overview" class="admin-panel" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="panel-head">
+        <h1>Vue d'ensemble</h1>
+        <button id="refreshBtn" class="btn ghost small" type="button"><svg class="icon"><use href="#i-retry"/></svg>Actualiser</button>
+      </div>
+      <div id="kpis" class="kpis" aria-live="polite"></div>
+      <figure class="chart-card">
+        <div class="chart-head">
+          <figcaption>
+            <strong>Crédits consommés par jour</strong>
+            <span class="muted small">30 derniers jours · survole ou sélectionne une barre pour le détail</span>
+          </figcaption>
+          <button id="chartTableBtn" class="btn ghost small" type="button" aria-pressed="false" aria-controls="chartTable">Voir le tableau</button>
+        </div>
+        <div id="chart" class="chart" role="group" aria-label="Crédits consommés par jour, 30 derniers jours"></div>
+        <div id="chartTooltip" class="chart-tooltip" role="status" hidden></div>
+        <div id="chartTable" class="table-wrap" hidden></div>
+      </figure>
+      <section class="admin-card">
+        <h2>Derniers mouvements de crédits</h2>
+        <p class="muted small">Codes utilisés, ajouts et retraits faits par l'administration, crédits de départ.</p>
+        <div id="creditLog" class="table-wrap"></div>
+      </section>
+    </section>
+
+    <!-- Comptes -->
+    <section id="panel-users" class="admin-panel" role="tabpanel" aria-labelledby="tab-users" hidden>
+      <div class="panel-head"><h1>Comptes</h1></div>
+      <form id="createUserForm" class="admin-card form-grid" novalidate>
+        <h2>Créer un compte</h2>
+        <label>Identifiant<input id="newUsername" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="ex. lucas" required></label>
+        <label>Crédits de départ<input id="newCredits" type="number" min="0" max="1000000" value="20" required></label>
+        <label>Mot de passe<input id="newPassword" type="text" autocomplete="new-password" spellcheck="false" maxlength="256" placeholder="vide = généré automatiquement"></label>
+        <button class="btn primary" type="submit">Créer le compte</button>
+        <div id="createUserResult" class="result-box" role="status" hidden></div>
+      </form>
+      <div class="admin-card">
+        <div class="card-head">
+          <h2>Tous les comptes</h2>
+          <input id="userFilter" class="filter" type="search" placeholder="Rechercher un compte…" aria-label="Rechercher un compte">
+        </div>
+        <div id="passwordResult" class="result-box" role="status" hidden></div>
+        <div id="usersTable" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- Codes -->
+    <section id="panel-codes" class="admin-panel" role="tabpanel" aria-labelledby="tab-codes" hidden>
+      <div class="panel-head"><h1>Codes prépayés</h1></div>
+      <form id="codesForm" class="admin-card form-grid" novalidate>
+        <h2>Générer des codes</h2>
+        <p class="muted small span-all">Un code se remet contre paiement en main propre. La personne l'entre dans le chat (compteur de crédits → « J'ai un code »).
+          <strong>Les codes ne sont affichés qu'une seule fois</strong> : seule leur fin est gardée ensuite.</p>
+        <label>Pack<select id="codePack"></select></label>
+        <label id="customCreditsField" hidden>Crédits<input id="codeCredits" type="number" min="1" max="1000000" value="100"></label>
+        <label id="customPriceField" hidden>Prix (€)<input id="codePrice" type="number" min="0" max="10000" step="0.5" value="1"></label>
+        <label>Nombre de codes<input id="codeCount" type="number" min="1" max="100" value="1" required></label>
+        <button class="btn primary" type="submit">Générer</button>
+      </form>
+      <div id="newCodes" class="admin-card new-codes" hidden>
+        <div class="card-head">
+          <h2>Nouveaux codes — note-les maintenant</h2>
+          <div class="row-actions">
+            <button id="copyCodesBtn" class="btn secondary small" type="button"><svg class="icon"><use href="#i-copy"/></svg>Tout copier</button>
+            <button id="printCodesBtn" class="btn secondary small" type="button"><svg class="icon"><use href="#i-print"/></svg>Imprimer les cartes</button>
+          </div>
+        </div>
+        <ul id="newCodesList" class="codes-list"></ul>
+      </div>
+      <div class="admin-card">
+        <div class="card-head">
+          <h2>Tous les codes</h2>
+          <select id="codeFilter" class="filter" aria-label="Filtrer les codes">
+            <option value="">Tous</option>
+            <option value="active" selected>À remettre / en circulation</option>
+            <option value="used">Utilisés</option>
+            <option value="cancelled">Annulés</option>
+          </select>
+        </div>
+        <div id="codesTable" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- Liens publics -->
+    <section id="panel-shares" class="admin-panel" role="tabpanel" aria-labelledby="tab-shares" hidden>
+      <div class="panel-head"><h1>Liens publics</h1></div>
+      <div class="admin-card">
+        <p class="muted small">Liens créés par les utilisateurs pour montrer une partie de leur conversation. Supprime un lien en cas d'abus : il cesse aussitôt de fonctionner.</p>
+        <div id="sharesTable" class="table-wrap"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="printCards" class="print-cards" aria-hidden="true"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

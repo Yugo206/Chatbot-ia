@@ -187,7 +187,8 @@ def test_message_avec_photo_et_fichier(browser, fake_openai):
     notes = upload_ok(b, "notes.txt", "1/2 + 1/4 = 3/4".encode())
     ev = events(ask(b, "Corrige-moi", [photo["id"], notes["id"]]).get_data(as_text=True))
     assert ev[0] == {"type": "start", "cost": 3}
-    assert ev[-1] == {"type": "done", "messages_restants": 2}
+    assert ev[-1]["type"] == "done" and ev[-1]["messages_restants"] == 2
+    assert set(ev[-1]["ids"]) == {"user", "assistant"}
     assert remaining("alice") == 2
 
     content = fake_openai.calls[-1]["messages"][-1]["content"]

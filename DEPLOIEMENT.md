@@ -80,6 +80,20 @@ python manage.py add-credits alice 20                  # plus tard, pour lui en 
 python manage.py list-users
 ```
 
+Puis ton **compte d'administration**, pour la page `/admin` (crédits, comptes, codes prépayés,
+consommation, liens publics). Choisis un identifiant **unique**, que personne ne devinera : pas
+`admin`, pas ton prénom, pas le nom d'un utilisateur (par exemple `gerant-` suivi de 4 caractères au
+hasard). Laisse le mot de passe vide : un mot de passe de 32 caractères est généré. Range-le dans un
+gestionnaire de mots de passe.
+
+```bash
+python manage.py create-admin gerant-xxxx
+python manage.py list-admins                           # pour vérifier
+```
+
+Ensuite, presque tout se fait depuis `https://ton-site/admin` : ajouter des crédits, créer des
+comptes, générer les codes prépayés à remettre contre paiement.
+
 ---
 
 ## 4. L'hébergement : Render
@@ -121,11 +135,14 @@ visite**.
 2. La page d'accueil affiche la connexion. Connecte-toi avec un compte de l'étape 3.
 3. Envoie un message : la réponse s'affiche au fur et à mesure et le compteur de crédits baisse.
    Essaie aussi une photo (trombone) : le coût s'affiche avant l'envoi.
-4. Le lendemain, depuis ton ordinateur, lance `python manage.py usage`. Tu verras :
+4. Ouvre `https://ton-site/admin` et connecte-toi avec le compte d'administration de l'étape 3 :
+   la consommation du jour apparaît dans la vue d'ensemble. Génère un code « Découverte », entre-le
+   dans le chat (compteur de crédits → « J'ai un code ») : 100 crédits arrivent tout de suite.
+5. Le lendemain, la page `/admin` (ou `python manage.py usage` depuis ton ordinateur) montre :
    - les crédits consommés et les messages envoyés ;
    - les tokens consommés ;
    - le coût estimé ;
-   - les connexions ratées.
+   - les connexions ratées (`usage` seulement).
 
 **Répétition générale sans payer.** Mets `AI_PROVIDER=fake` chez l'hébergeur : le site fonctionne
 avec le faux modèle et un badge « Mode démo » s'affiche. Retire la variable quand tout est prêt.
@@ -162,6 +179,12 @@ L'interface affiche toujours un message en français. Voici à quoi chacun corre
 | « Ce message coûte N crédits mais il ne t'en reste que M » | Pièces jointes trop coûteuses pour le solde | Retirer une pièce jointe, ou `python manage.py add-credits <nom> N` |
 | « Le PDF ne contient pas de texte lisible » | PDF scanné (images) | Envoyer des photos des pages à la place |
 | La page d'attente s'affiche alors que le site marche | Ancienne version gardée par le navigateur | Recharger la page. En dernier recours : `SERVICE_WORKER=0` |
+| « Ce code n'est pas valide » | Code mal recopié | Les codes n'ont jamais 0, O, 1, I ni L. Sinon, génère-en un autre |
+| « Ce code a déjà été utilisé » / « a été annulé » | Code donné deux fois, ou annulé sur `/admin` | Onglet **Codes** de `/admin` (filtre « Utilisés ») : il indique qui l'a utilisé et quand |
+| « Trop de codes incorrects » | 10 codes faux en 15 minutes | Attendre 15 minutes |
+| « Identifiant ou mot de passe administrateur incorrect » | Faute de frappe, ou compte inexistant | `python manage.py list-admins`, puis `set-admin-password <identifiant>` si besoin |
+| « L'espace d'administration est bloqué pendant 15 minutes » | 10 échecs de connexion | Attendre 15 minutes. Si ce n'est pas toi, quelqu'un essaie d'entrer : change le mot de passe |
+| « Tu as déjà 50 liens publics actifs » | Limite par compte | Supprimer d'anciens liens (menu → « Mes liens publics »), ou augmenter `SHARES_MAX_PER_USER` |
 | « Une erreur inattendue s'est produite (référence ABC123) » | Bug | Cherche `ABC123` dans les journaux Render (onglet **Logs**) |
 
 Les journaux de l'hébergeur donnent toujours le détail technique. L'interface ne le montre jamais, pour
