@@ -51,7 +51,13 @@ async function login(page, { fresh = false } = {}) {
     }
 }
 
+// Le chat est libre quand le bouton Envoyer est revenu à la place de Stop. La carte d'erreur apparaît
+// un peu AVANT (le flux se termine juste après) : sur une machine lente, une question envoyée entre
+// les deux serait ignorée.
+const idle = (page) => page.waitForSelector("#sendBtn:not([hidden])", { timeout: 20000 });
+
 async function ask(page, text) {
+    await idle(page);
     const before = await page.locator(".msg.bot").count();
     await page.fill("#msg", text);
     await page.press("#msg", "Enter");
@@ -61,6 +67,7 @@ async function ask(page, text) {
         const last = bots[bots.length - 1];
         return last.querySelector(".actions, .error-card") !== null;
     }, before, { timeout: 20000 });
+    await idle(page);
     return page.locator(".msg.bot").last();
 }
 
