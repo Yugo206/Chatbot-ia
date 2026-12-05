@@ -318,7 +318,8 @@ try {
     check("déconnexion : message de confirmation", (await page.textContent("#loginNotice")).includes("déconnecté"));
 
     // ------------------------------------------------------------ mobile
-    const mobile = await browser.newContext({ ...devices["iPhone 13"] });
+    // bypassCSP : uniquement pour pouvoir injecter une police de test (la CSP est vérifiée sur ordinateur)
+    const mobile = await browser.newContext({ ...devices["iPhone 13"], bypassCSP: true });
     const mpage = await mobile.newPage();
     mpage.on("pageerror", (e) => consoleErrors.push("pageerror mobile: " + e));
     await mpage.goto(BASE);
@@ -329,14 +330,21 @@ try {
     const overflow = await mpage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check("mobile : pas de débordement horizontal", !overflow);
     check("mobile : bouton d'envoi accessible", await mpage.isVisible("#sendBtn"));
-    const overlap = await mpage.evaluate(() => {
+    const topbarOverlap = () => mpage.evaluate(() => {
         const items = ["#demoBadge", "#quota", "#newChatBtn", "#userBtn"]
             .map((sel) => document.querySelector(sel))
             .filter((e) => e && e.offsetParent !== null)
             .map((e) => e.getBoundingClientRect());
         return items.some((a, i) => items.slice(i + 1).some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
     });
-    check("mobile : rien ne se chevauche dans la barre du haut", !overlap);
+    check("mobile : rien ne se chevauche dans la barre du haut", !await topbarOverlap());
+    // Autres téléphones : polices plus larges (la police Inter n'est pas partout) et écrans plus étroits
+    await mpage.addStyleTag({ content: "* { font-family: 'DejaVu Sans', Verdana, sans-serif !important; letter-spacing: 0.05em !important; }" });
+    for (const width of [390, 360, 320]) {
+        await mpage.setViewportSize({ width, height: 700 });
+        check(`police large, écran de ${width} px : barre du haut lisible`, !await topbarOverlap()
+            && !await mpage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1));
+    }
     await shot(mpage, "07-mobile-conversation");
     await mobile.close();
 

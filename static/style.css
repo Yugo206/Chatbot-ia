@@ -217,7 +217,7 @@ input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
     position: relative;
     z-index: 5;
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }   /* c'est le titre qui cède la place */
 .brand-name { font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
 .badge {
     font-size: 0.72rem;
@@ -228,8 +228,9 @@ input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
     background: var(--accent-2);
     white-space: nowrap;
 }
-.topbar-actions { display: flex; align-items: center; gap: 10px; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex: none; }   /* les actions ne rétrécissent jamais */
 
+.quota-short { display: none; }
 .pill {
     font-size: 0.8rem;
     padding: 5px 10px;
@@ -547,6 +548,8 @@ input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
     .btn.ghost { padding: 8px; }
     .user-btn { padding: 3px; }
     .pill { font-size: 0.72rem; padding: 4px 8px; }
+    .quota-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .quota-short { display: inline; }
     .chat { padding: 16px 12px 8px; }
     .msg.bot .avatar { display: none; }
     .msg.user .bubble { max-width: 88%; }

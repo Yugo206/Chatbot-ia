@@ -415,7 +415,11 @@
     function setQuota(n) {
         if (typeof n !== "number") return;
         state.remaining = n;
-        els.quota.textContent = n === 0 ? "Plus de messages" : `${n} message${n > 1 ? "s" : ""} restant${n > 1 ? "s" : ""}`;
+        const long = n === 0 ? "Plus de messages" : `${n} message${n > 1 ? "s" : ""} restant${n > 1 ? "s" : ""}`;
+        // Version courte affichée sur petit écran ; la longue reste lue par les lecteurs d'écran
+        const short = el("span", "quota-short", `${n} msg`);
+        short.setAttribute("aria-hidden", "true");
+        els.quota.replaceChildren(el("span", "quota-long", long), short);
         els.quota.classList.toggle("is-low", n > 0 && n <= 3);
         els.quota.classList.toggle("is-empty", n === 0);
         const empty = n === 0;
