@@ -709,7 +709,8 @@ try {
     await pickStyle("#toneOptions [data-tone='tu']");
 
     // ------------------------------------------------------------ mon compte : changer son mot de passe
-    const NEW_PASSWORD = "nouveau-mot-de-passe-e2e";
+    // Sans le nom d'utilisateur dedans (le serveur le refuserait, à juste titre)
+    const NEW_PASSWORD = ["Phrase-secrete-du-test-42", "Autre-phrase-secrete-99"].find((p) => !p.toLowerCase().includes(USER.toLowerCase()));
     await page.fill("#currentPassword", "pas-le-bon-mot-de-passe");
     await page.fill("#newPassword", NEW_PASSWORD);
     await page.fill("#confirmPassword", NEW_PASSWORD + "x");
