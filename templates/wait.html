@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b1120">
+<title>Chatbot Pro · Réveil en cours</title>
+<link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/wait.css">
+<!-- Adresses fixes (sans url_for) : cette page est gardée par le navigateur pour s'afficher
+     même quand le serveur dort. -->
+<script src="/static/wait.js" defer></script>
+<script src="/static/wake.js" defer></script>
+</head>
+<body class="wake-page">
+<main id="startup" class="startup">
+{% include "_wait.html" %}
+</main>
+<noscript><p class="startup-message">Active JavaScript puis recharge la page.</p></noscript>
+</body>
+</html>

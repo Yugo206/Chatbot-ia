@@ -22,5 +22,5 @@ services:
         value: "1"
       - key: OPENAI_MODEL
         value: gpt-6-luna
-      - key: GLOBAL_DAILY_MESSAGE_LIMIT
+      - key: GLOBAL_DAILY_CREDIT_LIMIT
         value: "500"

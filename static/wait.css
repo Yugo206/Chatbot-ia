@@ -1,0 +1,154 @@
+/* Écran d'attente : réveil de la base (dans l'appli) et du serveur (page /attente). */
+
+.startup {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: 24px 16px;
+    overflow-y: auto;
+    background:
+        radial-gradient(600px 400px at 20% 10%, rgba(249, 115, 22, 0.12), transparent 70%),
+        radial-gradient(700px 500px at 85% 90%, rgba(37, 99, 235, 0.12), transparent 70%),
+        var(--bg);
+}
+.wake-page { min-height: 100%; }
+
+.wait-card {
+    width: min(460px, 100%);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 28px 22px 22px;
+    border-radius: 24px;
+    background: rgba(19, 28, 46, 0.72);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(10px);
+}
+.wait-card h1 { font-size: 1.35rem; margin: 0; }
+.startup-message { margin: 0; color: var(--muted); min-height: 3em; }
+
+/* ---------- Mascotte ---------- */
+.mascot { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.mascot svg { display: block; overflow: visible; animation: float 2.6s ease-in-out infinite; }
+.mascot .bulb { fill: #64748b; transition: fill 0.4s; }
+.mascot .eye { fill: #facc15; transform-box: fill-box; transform-origin: center; }
+.mascot .mouth { stroke: #facc15; transition: d 0.3s; }
+.mascot .zz text { opacity: 0; }
+
+/* Endormi : yeux fermés, petits « z » qui montent, respiration lente */
+.mascot.is-sleeping .eyes-open { display: none; }
+.mascot.is-sleeping .mouth { d: path("M56 67 q4 3 8 0"); }
+.mascot.is-sleeping .mascot-body { animation: breathe 3.2s ease-in-out infinite; transform-origin: 60px 90px; }
+.mascot.is-sleeping .zz text { animation: snore 2.4s ease-in infinite; }
+.mascot.is-sleeping .zz text:nth-child(2) { animation-delay: 0.6s; }
+.mascot.is-sleeping .zz text:nth-child(3) { animation-delay: 1.2s; }
+
+/* Réveil : yeux ouverts qui clignent, antenne qui s'allume */
+.mascot.is-waking .eyes-closed,
+.mascot.is-ready .eyes-closed,
+.mascot.is-error .eyes-closed { display: none; }
+.mascot.is-waking .eye { animation: blink-eye 3s infinite; }
+.mascot.is-waking .bulb { fill: #fb923c; animation: glow 1.2s ease-in-out infinite; }
+
+/* Prêt : grand sourire, petit saut, antenne verte */
+.mascot.is-ready .bulb { fill: #4ade80; }
+.mascot.is-ready .mouth { d: path("M49 65 q11 10 22 0"); }
+.mascot.is-ready svg { animation: hop 0.7s ease-out 1; }
+
+/* Problème : yeux rouges, bouche plate */
+.mascot.is-error .eye { fill: #f87171; }
+.mascot.is-error .mouth { stroke: #f87171; d: path("M52 69 h16"); }
+.mascot.is-error .bulb { fill: #f87171; }
+.mascot.is-error svg { animation: shake 0.5s ease-in-out 1; }
+
+.mascot.is-poked svg { animation: poke 0.5s ease-out 1; }
+
+@keyframes breathe { 50% { transform: scale(1.03, 0.98); } }
+@keyframes snore { 0% { opacity: 0; transform: translate(0, 6px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(6px, -10px); } }
+@keyframes blink-eye { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+@keyframes glow { 50% { fill: #fde047; } }
+@keyframes hop { 40% { transform: translateY(-16px); } 70% { transform: translateY(2px); } }
+@keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+@keyframes poke { 30% { transform: rotate(-10deg) scale(1.08); } 60% { transform: rotate(8deg); } }
+
+/* ---------- Progression ---------- */
+.progress {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+}
+.progress span {
+    display: block;
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent-grad);
+    background-size: 200% 100%;
+    animation: shimmer 2s linear infinite;
+    transition: width 0.5s ease;
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+.steps { list-style: none; padding: 0; margin: 2px 0; display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; }
+.step { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.88rem; }
+.step-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); flex: none; }
+.step.is-active { color: var(--text); }
+.step.is-active .step-dot { border-color: var(--surface-2); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+.step.is-done { color: var(--text); }
+.step.is-done .step-dot { border-color: var(--ok); background: var(--ok); box-shadow: inset 0 0 0 2px var(--bg); }
+.step.is-error { color: var(--danger); }
+.step.is-error .step-dot { border-color: var(--danger); background: var(--danger); box-shadow: inset 0 0 0 2px var(--bg); }
+
+/* ---------- Astuces, actions ---------- */
+.tip {
+    margin: 4px 0 0;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(250, 204, 21, 0.07);
+    border: 1px solid rgba(250, 204, 21, 0.18);
+    font-size: 0.88rem;
+    color: var(--text);
+    min-height: 3.6em;
+}
+.tip strong { color: var(--accent-2); }
+#waitTip { animation: appear 0.4s ease; }
+
+.wait-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* ---------- Mini-jeu ---------- */
+.game { width: 100%; }
+.game canvas {
+    display: block;
+    width: 100%;
+    border-radius: 16px;
+    background: linear-gradient(#0a1020, #111a30);
+    border: 1px solid var(--border);
+    touch-action: manipulation;
+    cursor: crosshair;
+}
+.game-hud { display: flex; justify-content: space-between; margin-top: 6px; font-size: 0.85rem; color: var(--muted); }
+
+.ready-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px;
+    border-radius: 14px;
+    background: rgba(74, 222, 128, 0.12);
+    border: 1px solid rgba(74, 222, 128, 0.35);
+    font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mascot svg, .mascot .mascot-body, .mascot .zz text, .mascot .eye, .progress span { animation: none !important; }
+    .mascot.is-sleeping .zz text { opacity: 0.8; }
+}

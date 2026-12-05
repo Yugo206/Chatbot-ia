@@ -5,7 +5,8 @@
 // Options : SCREENSHOTS=dossier (captures d'écran), PYTHON=chemin vers python (pour manage.py).
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import http from "node:http";
 import { fileURLToPath } from "node:url";
 
 // require() trouve Playwright installé localement (npm) comme globalement (NODE_PATH)
@@ -58,6 +59,54 @@ async function ask(page, text) {
     return page.locator(".msg.bot").last();
 }
 
+// Faux hébergeur devant l'application : « asleep » = le serveur dort, l'hébergeur répond avec SA page
+// (sans l'en-tête X-Chatbot-App), comme Render pendant le réveil d'un service gratuit.
+function startHost(target) {
+    const t = new URL(target);
+    const host = { asleep: false };
+    const server = http.createServer((req, res) => {
+        if (host.asleep) {
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end("<!DOCTYPE html><html><body><h1>SERVICE WAKING UP</h1><p>Page de l'hébergeur</p></body></html>");
+            return;
+        }
+        const up = http.request({ hostname: t.hostname, port: t.port, path: req.url, method: req.method, headers: { ...req.headers, host: t.host } }, (r) => {
+            res.writeHead(r.statusCode, r.headers);
+            r.pipe(res);
+        });
+        up.on("error", () => { res.writeHead(502); res.end("Bad Gateway"); });
+        req.pipe(up);
+    });
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+        host.url = `http://127.0.0.1:${server.address().port}`;
+        host.close = () => new Promise((r) => { server.closeAllConnections(); server.close(r); });
+        resolve(host);
+    }));
+}
+
+// Une vraie photo (dessinée par le navigateur) pour tester l'envoi
+async function makePng(page) {
+    const dataUrl = await page.evaluate(() => {
+        const c = document.createElement("canvas");
+        c.width = 320;
+        c.height = 200;
+        const g = c.getContext("2d");
+        const grad = g.createLinearGradient(0, 0, 320, 200);
+        grad.addColorStop(0, "#f97316");
+        grad.addColorStop(1, "#2563eb");
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 320, 200);
+        g.fillStyle = "#fff";
+        g.font = "bold 32px sans-serif";
+        g.fillText("Photo test", 70, 110);
+        return c.toDataURL("image/png");
+    });
+    return Buffer.from(dataUrl.split(",")[1], "base64");
+}
+
+// Attend que toutes les pièces jointes aient fini d'être vérifiées par le serveur
+const attachmentsSettled = (page) => page.waitForFunction(() => !document.querySelector(".attach-chip.is-uploading"), null, { timeout: 15000 });
+
 const browser = await chromium.launch();
 const consoleErrors = [];
 
@@ -70,7 +119,7 @@ try {
         await page.route("**/health", (route) => {
             calls += 1;
             if (calls <= 2) {
-                return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ready: false, state: "starting", message: "La base de données se réveille, encore quelques secondes..." }) });
+                return route.fulfill({ status: 503, contentType: "application/json", headers: { "X-Chatbot-App": "1" }, body: JSON.stringify({ ready: false, state: "starting", message: "La base de données se réveille, encore quelques secondes..." }) });
             }
             return route.continue();
         });
@@ -79,6 +128,11 @@ try {
         const dbActive = await page.locator("#stepDb.is-active").count();
         const serverDone = await page.locator("#stepServer.is-done").count();
         check("démarrage : écran de réveil avec étapes", dbActive === 1 && serverDone === 1);
+        check("démarrage : mascotte, barre de progression et astuce", await page.locator("#mascot.is-waking").count() === 1
+            && await page.isVisible("#waitProgress") && (await page.textContent("#waitTip")).length > 10);
+        await page.click("#playBtn");
+        await page.waitForSelector("#game:not([hidden])");
+        check("démarrage : mini-jeu pour patienter", await page.isVisible("#gameCanvas"));
         await shot(page, "01-demarrage");
         await page.waitForSelector("#login:not([hidden])", { timeout: 20000 });
         check("démarrage : la connexion s'affiche une fois la base prête", true);
@@ -87,7 +141,7 @@ try {
     {
         const ctx = await browser.newContext();
         const page = await ctx.newPage();
-        await page.route("**/health", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ready: false, state: "misconfigured", message: "Le chatbot n'arrive pas à se connecter à sa base de données. L'administrateur doit vérifier la configuration (DATABASE_URL)." }) }));
+        await page.route("**/health", (route) => route.fulfill({ status: 503, contentType: "application/json", headers: { "X-Chatbot-App": "1" }, body: JSON.stringify({ ready: false, state: "misconfigured", message: "Le chatbot n'arrive pas à se connecter à sa base de données. L'administrateur doit vérifier la configuration (DATABASE_URL)." }) }));
         await page.goto(BASE);
         await page.waitForSelector("#stepDb.is-error");
         const msg = await page.textContent("#startupMessage");
@@ -96,7 +150,8 @@ try {
     }
 
     // ------------------------------------------------------------ connexion
-    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 });
+    // Service worker bloqué ici (il est testé à part plus bas) : page.route doit voir toutes les requêtes
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, serviceWorkers: "block", acceptDownloads: true });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
     const page = await context.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
@@ -127,7 +182,7 @@ try {
     check("accueil : 4 suggestions", await page.locator(".suggestion").count() === 4);
     check("accueil : badge mode démo", await page.isVisible("#demoBadge"));
     const quota0 = await page.textContent("#quota");
-    check("quota affiché", /\d+ messages restants/.test(quota0), quota0);
+    check("crédits affichés", /\d+ crédits?/.test(quota0), quota0);
     await shot(page, "03-accueil");
 
     // ------------------------------------------------------------ conversation normale
@@ -151,6 +206,12 @@ try {
     // ------------------------------------------------------------ impression d'une réponse
     await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints += 1; }; });
     await codeMsg.locator(".actions button:has-text('Imprimer')").click();
+    await page.waitForSelector("#selectionBar:not([hidden])");
+    check("imprimer : choix des messages, question + réponse cochées",
+        (await page.textContent("#selectionCount")) === "2 messages sélectionnés" && await page.locator(".msg.is-selected").count() === 2
+        && await page.isHidden("#composer"));
+    await shot(page, "04b-selection-impression");
+    await page.click("#selPrintBtn");
     const printed = await page.evaluate(() => {
         const area = document.getElementById("printArea");
         return {
@@ -166,7 +227,8 @@ try {
             urlLinks: area.querySelectorAll("a.print-url").length,
         };
     });
-    check("impression : lancée depuis la réponse", printed.prints === 1 && printed.printing);
+    check("impression : lancée depuis la réponse", printed.prints === 1 && printed.printing
+        && await page.isHidden("#selectionBar") && await page.isVisible("#composer"));
     check("impression : en-tête avec date et compte", printed.header.includes("Chatbot Pro") && printed.header.includes("Imprimé le") && printed.header.includes(USER), printed.header);
     check("impression : la question accompagne la réponse", printed.sections === 1 && printed.question.includes("#code"), printed.question);
     check("impression : code et tableaux mis en page", printed.codeLabels[0] === "python" && printed.tables === 1, JSON.stringify(printed));
@@ -226,7 +288,13 @@ try {
 
     // ------------------------------------------------------------ impression de toute la conversation
     await page.click("#userBtn");
-    await page.click("#printConvBtn");
+    await page.click("#menuPrintBtn");
+    await page.waitForSelector("#selectionBar:not([hidden])");
+    // 2 réponses ne sont que des erreurs (crédit, surcharge) : ni elles ni leurs questions ne sont cochées
+    check("menu Imprimer : tous les messages cochés, sauf les erreurs sans réponse",
+        await page.locator(".msg.is-selected").count() === await page.locator(".msg").count() - 4
+        && await page.locator(".msg.is-unselectable").count() === 2);
+    await page.click("#selPrintBtn");
     const conv = await page.evaluate(() => ({
         prints: window.__prints,
         sections: document.querySelectorAll("#printArea .print-exchange").length,
@@ -244,6 +312,113 @@ try {
     check("Ctrl+P : la conversation est mise en page automatiquement",
         await page.evaluate(() => document.body.classList.contains("printing") && document.querySelectorAll("#printArea .print-exchange").length > 1));
     await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.click("#userBtn");
+    await page.click("#menuPrintBtn");
+    await page.locator(".msg.user", { hasText: "#erreur-credit" }).locator(".msg-check").check();
+    await page.click("#selPrintBtn");
+    check("impression : une question cochée sans réponse est signalée", await page.evaluate(() =>
+        [...document.querySelectorAll("#printArea .print-note")].some((n) => n.textContent.startsWith("Pas de réponse"))));
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+
+    // ------------------------------------------------------------ copier une sélection de messages
+    await page.click("#userBtn");
+    await page.click("#menuCopyBtn");
+    await page.waitForSelector("#selectionBar:not([hidden])");
+    await page.click("#selectAllBtn");   // les questions sans réponse n'étaient pas cochées : on coche tout
+    check("sélection : tout sélectionner", await page.locator(".msg.is-selected").count() === await page.locator(".msg").count() - 2
+        && (await page.textContent("#selectAllBtn")) === "Tout désélectionner");
+    await page.click("#selectAllBtn");
+    check("sélection : tout désélectionner", (await page.textContent("#selectionCount")) === "Aucun message sélectionné" && await page.isDisabled("#selCopyBtn"));
+    await page.locator(".msg.user").first().click();                // un clic sur le message le coche
+    await page.locator(".msg.bot").first().locator(".msg-check").check();
+    check("sélection : un clic coche le message", (await page.textContent("#selectionCount")) === "2 messages sélectionnés");
+    await page.click("#selCopyBtn");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    check("copier la sélection : question et réponse, dans l'ordre", copied.startsWith("Toi :\n") && copied.includes("\n\nChatbot Pro :\n") && copied.includes("internet"), copied.slice(0, 120));
+    check("copier la sélection : retour à la saisie", await page.isHidden("#selectionBar") && await page.locator(".msg-check").count() === 0);
+
+    await page.locator(".msg.user").first().hover();
+    await page.locator(".msg.user").first().locator(".mini-action").click();
+    check("copier un message envoyé", (await page.evaluate(() => navigator.clipboard.readText())).includes("internet"));
+
+    // Échap annule la sélection
+    await page.click("#userBtn");
+    await page.click("#menuShareBtn");
+    await page.waitForSelector("#selectionBar:not([hidden])");
+    await page.keyboard.press("Escape");
+    check("Échap : quitte la sélection", await page.isHidden("#selectionBar") && !await page.evaluate(() => document.body.classList.contains("is-selecting")));
+
+    // ------------------------------------------------------------ partager
+    const codeBot = page.locator(".msg.bot").nth(1);   // (codeMsg = « la dernière réponse », qui a changé depuis)
+    await codeBot.locator(".actions button:has-text('Partager')").click();
+    await page.click("#selShareBtn");
+    await page.waitForSelector("#shareDialog[open]");
+    check("partage : fenêtre avec le nombre de messages", (await page.textContent("#shareSummary")).startsWith("2 messages"));
+    await shot(page, "04c-partage");
+    const downloadPromise = page.waitForEvent("download");
+    await page.click("#shareDownloadBtn");
+    const download = await downloadPromise;
+    const md = readFileSync(await download.path(), "utf-8");
+    check("partage : téléchargement en .md avec la question et la réponse",
+        /^chatbot-conversation-\d{4}-\d{2}-\d{2}\.md$/.test(download.suggestedFilename()) && md.includes("**Toi :**") && md.includes("#code") && md.includes("def est_majeur"),
+        download.suggestedFilename());
+    check("partage : fenêtre fermée et sélection terminée", !await page.evaluate(() => document.getElementById("shareDialog").open) && await page.isHidden("#selectionBar"));
+    await codeBot.locator(".actions button:has-text('Partager')").click();
+    await page.click("#selShareBtn");
+    await page.click("#shareCopyBtn");
+    check("partage : copier le texte", (await page.evaluate(() => navigator.clipboard.readText())).includes("Chatbot Pro :"));
+
+    // ------------------------------------------------------------ pièces jointes (contre des crédits)
+    check("pièces jointes : bouton trombone + aide", await page.isVisible("#attachBtn"));
+    const png = await makePng(page);
+    const creditsBefore = Number((await page.textContent("#quota .quota-short")).trim());
+    await page.setInputFiles("#fileInput", [
+        { name: "photo.png", mimeType: "image/png", buffer: png },
+        { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Mes notes de cours : 1/2 + 1/4 = 3/4.\nÀ réviser pour jeudi.", "utf-8") },
+        { name: "programme.exe", mimeType: "application/octet-stream", buffer: Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]) },
+    ]);
+    await attachmentsSettled(page);
+    const chips = await page.$$eval(".attach-chip", (els) => els.map((e) => ({ cls: e.className, name: e.querySelector(".attach-name").textContent, meta: e.querySelector(".attach-meta").textContent })));
+    check("pièces jointes : photo et texte acceptés", chips.filter((c) => c.cls.includes("is-ready")).length === 2 && chips[0].meta === "1 crédit", JSON.stringify(chips));
+    const exe = chips.find((c) => c.name === "programme.exe");
+    check("pièces jointes : fichier refusé avec une explication claire", exe && exe.cls.includes("is-error") && /format|pris en charge/i.test(exe.meta), exe && exe.meta);
+    check("pièces jointes : coût affiché avant l'envoi", (await page.textContent("#costHint")) === "Coût de ce message : 3 crédits", await page.textContent("#costHint"));
+    await shot(page, "08-pieces-jointes");
+    await page.locator(".attach-chip.is-error .attach-remove").click();
+    check("pièces jointes : retirer un fichier", await page.locator(".attach-chip").count() === 2);
+
+    const withFiles = await ask(page, "Que vois-tu ?");
+    check("pièces jointes : l'IA les reçoit", (await withFiles.locator(".content").innerText()).includes("J'ai bien reçu 1 photo et 1 fichier"));
+    const sent = page.locator(".msg.user").last();
+    check("pièces jointes : vignette et nom affichés dans la conversation",
+        await sent.locator(".msg-thumb img").count() === 1 && (await sent.locator(".msg-file").textContent()).includes("notes.txt"));
+    check("pièces jointes : plateau vidé après l'envoi", await page.isHidden("#attachTray") && await page.isHidden("#costHint"));
+    const creditsAfter = Number((await page.textContent("#quota .quota-short")).trim());
+    check("pièces jointes : 3 crédits décomptés", creditsBefore - creditsAfter === 3, `${creditsBefore} -> ${creditsAfter}`);
+    await shot(page, "09-reponse-pieces-jointes");
+
+    // Une photo seule, sans texte : c'est permis
+    await page.setInputFiles("#fileInput", [{ name: "seule.png", mimeType: "image/png", buffer: png }]);
+    await attachmentsSettled(page);
+    check("photo seule : on peut envoyer sans texte", await page.isEnabled("#sendBtn"));
+    const before = await page.locator(".msg.bot").count();
+    await page.click("#sendBtn");
+    await page.waitForFunction((n) => {
+        const bots = document.querySelectorAll(".msg.bot");
+        return bots.length > n && bots[bots.length - 1].querySelector(".actions, .error-card") !== null;
+    }, before, { timeout: 20000 });
+    check("photo seule : réponse reçue", (await page.locator(".msg.bot").last().locator(".content").innerText()).includes("J'ai bien reçu 1 photo"));
+
+    // Coller une capture d'écran dans la zone de saisie
+    await page.evaluate(async (b64) => {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const data = new DataTransfer();
+        data.items.add(new File([bytes], "image.png", { type: "image/png" }));
+        document.getElementById("msg").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, png.toString("base64"));
+    await attachmentsSettled(page);
+    check("coller une capture d'écran : ajoutée en pièce jointe", /^capture-[\d-]+\.png$/.test(await page.textContent(".attach-chip .attach-name")));
+    await page.locator(".attach-chip .attach-remove").click();
 
     // ------------------------------------------------------------ erreurs réseau et hébergeur (simulées)
     await page.route("**/stream", (route) => route.fulfill({ status: 429, contentType: "application/json", headers: { "Retry-After": "3" }, body: JSON.stringify({ error: "Tu envoies des messages trop vite. Réessaie dans 3 secondes.", code: "user_rate_limited", retry_after: 3 }) }));
@@ -292,12 +467,29 @@ try {
     check("nouvelle conversation : tout est remis à zéro", await page.locator(".msg").count() === 0);
 
     // ------------------------------------------------------------ quota épuisé
-    manage("set-messages", USER, "0");
+    manage("set-credits", USER, "0");
     await page.reload();
     await page.waitForSelector("#app:not([hidden])");
-    check("quota épuisé : saisie bloquée avec explication", await page.isDisabled("#msg")
-        && (await page.getAttribute("#msg", "placeholder")).includes("tous tes messages"));
-    manage("set-messages", USER, "50");
+    check("plus de crédits : saisie bloquée avec explication", await page.isDisabled("#msg")
+        && (await page.getAttribute("#msg", "placeholder")).includes("plus de crédits"));
+
+    // Pas assez de crédits pour les pièces jointes : on le dit AVANT d'envoyer
+    manage("set-credits", USER, "2");
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    await page.setInputFiles("#fileInput", [
+        { name: "a.png", mimeType: "image/png", buffer: png },
+        { name: "b.png", mimeType: "image/png", buffer: png },
+    ]);
+    await attachmentsSettled(page);
+    await page.fill("#msg", "deux photos");
+    check("pas assez de crédits : coût en rouge et envoi bloqué", await page.isDisabled("#sendBtn")
+        && await page.locator("#costHint.is-over").count() === 1 && (await page.textContent("#costHint")).includes("il t'en reste 2"));
+    await page.locator(".attach-chip .attach-remove").first().click();
+    check("pas assez de crédits : en retirant une photo, on peut envoyer", await page.isEnabled("#sendBtn"));
+    await page.locator(".attach-chip .attach-remove").first().click();
+    await page.fill("#msg", "");
+    manage("set-credits", USER, "50");
 
     // ------------------------------------------------------------ session expirée
     await page.reload();
@@ -317,6 +509,45 @@ try {
     await page.waitForSelector("#login:not([hidden])");
     check("déconnexion : message de confirmation", (await page.textContent("#loginNotice")).includes("déconnecté"));
 
+    // ------------------------------------------------------------ hébergeur endormi : notre page d'attente
+    {
+        const host = await startHost(BASE);
+        const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+        const wpage = await ctx.newPage();
+        wpage.on("pageerror", (e) => consoleErrors.push("pageerror attente: " + e));
+        await wpage.goto(host.url);
+        await wpage.waitForSelector("#login:not([hidden])");
+        const sw = await wpage.evaluate(async () => {
+            const reg = await navigator.serviceWorker.ready;
+            return Boolean(reg.active);
+        });
+        check("page d'attente : service worker installé à la 1re visite", sw);
+
+        host.asleep = true;   // le serveur s'endort : l'hébergeur répond à sa place
+        await wpage.goto(host.url);
+        await wpage.waitForSelector(".wake-page #startup .wait-card");
+        const body = await wpage.textContent("body");
+        check("page d'attente : la nôtre au lieu de celle de l'hébergeur", !body.includes("SERVICE WAKING UP")
+            && await wpage.locator("#mascot.is-sleeping").count() === 1 && await wpage.locator("#stepServer.is-active").count() === 1);
+        check("page d'attente : style et icône disponibles hors ligne", await wpage.evaluate(() =>
+            getComputedStyle(document.querySelector(".wait-card")).borderRadius !== "0px"));
+        await shot(wpage, "10-attente-hebergeur");
+
+        host.asleep = false;  // le serveur est réveillé : on arrive tout seul sur le chatbot
+        await wpage.waitForSelector("#login:not([hidden])", { timeout: 20000 });
+        check("page d'attente : bascule automatique vers le chatbot réveillé", new URL(wpage.url()).pathname === "/" && !wpage.url().includes("direct"));
+        await ctx.close();
+        await host.close();
+    }
+    {
+        const ctx = await browser.newContext();
+        const wpage = await ctx.newPage();
+        await wpage.goto(`${BASE}/attente`);
+        await wpage.waitForSelector("#login:not([hidden])", { timeout: 20000 });
+        check("/attente ouverte alors que tout est prêt : redirige vers le chatbot", new URL(wpage.url()).pathname === "/");
+        await ctx.close();
+    }
+
     // ------------------------------------------------------------ mobile
     // bypassCSP : uniquement pour pouvoir injecter une police de test (la CSP est vérifiée sur ordinateur)
     const mobile = await browser.newContext({ ...devices["iPhone 13"], bypassCSP: true });
@@ -327,9 +558,19 @@ try {
     await shot(mpage, "06-mobile-connexion");
     await login(mpage);
     await ask(mpage, "Bonjour #code");
+    await mpage.setInputFiles("#fileInput", [{ name: "un-nom-de-fichier-vraiment-tres-long-pour-voir.txt", mimeType: "text/plain", buffer: Buffer.from("texte") }]);
+    await mpage.waitForSelector(".attach-chip.is-ready");
     const overflow = await mpage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check("mobile : pas de débordement horizontal", !overflow);
-    check("mobile : bouton d'envoi accessible", await mpage.isVisible("#sendBtn"));
+    check("mobile : bouton d'envoi accessible", await mpage.isVisible("#sendBtn") && await mpage.isVisible("#attachBtn"));
+    await mpage.locator(".msg.bot").last().locator(".actions button:has-text('Partager')").click();
+    const bar = await mpage.evaluate(() => {
+        const r = document.getElementById("selectionBar").getBoundingClientRect();
+        return r.right <= window.innerWidth + 1 && r.left >= -1;
+    });
+    check("mobile : barre de sélection dans l'écran", bar);
+    await shot(mpage, "07b-mobile-selection");
+    await mpage.click("#selCancelBtn");
     const topbarOverlap = () => mpage.evaluate(() => {
         const items = ["#demoBadge", "#quota", "#newChatBtn", "#userBtn"]
             .map((sel) => document.querySelector(sel))

@@ -54,6 +54,15 @@ DEMO_ANSWER = (
     "`#erreur-panne`, `#erreur-delai`, `#erreur-coupure`."
 )
 
+def _received(images, documents):
+    parts = []
+    if images:
+        parts.append(f"{images} photo{'s' if images > 1 else ''}")
+    if documents:
+        parts.append(f"{documents} fichier{'s' if documents > 1 else ''}")
+    return f"📎 J'ai bien reçu {' et '.join(parts)}. (En mode démo, je ne les analyse pas vraiment.)\n\n"
+
+
 CODE_ANSWER = (
     "Voici des exemples :\n\n"
     "```python\ndef est_majeur(age):\n    return age >= 18 and age < 130\n```\n\n"
@@ -134,6 +143,11 @@ class FakeOpenAI:
                                 code="unsupported_value", param="stream")
 
         question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        images = 0
+        if isinstance(question, list):  # message avec photos : [{"type": "text"}, {"type": "image_url"}...]
+            images = sum(1 for part in question if part.get("type") == "image_url")
+            question = " ".join(part.get("text", "") for part in question if part.get("type") == "text")
+        documents = question.count("--- Fichier joint « ")
         lowered = question.lower()
         words, delay = self.words, self.delay
         fail_on_create, fail_after, error_kind = self.fail_on_create, self.fail_after, self.error_kind
@@ -147,7 +161,9 @@ class FakeOpenAI:
                 fail_after, error_kind = 12, "coupure"
             if "#lent" in lowered:
                 delay = 0.15
-            text = CODE_ANSWER if "#code" in lowered else DEMO_ANSWER.format(question=question[:200])
+            text = CODE_ANSWER if "#code" in lowered else DEMO_ANSWER.format(question=question.split("\n\n--- Fichier joint")[0][:200])
+            if images or documents:
+                text = _received(images, documents) + text
             if "#long" in lowered:
                 text = "Voici une très longue réponse... " * 8
                 finish_reason = "length"

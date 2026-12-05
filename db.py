@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS usage_log (
 CREATE INDEX IF NOT EXISTS usage_log_user_idx ON usage_log (username, created_at);
 ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS input_tokens INTEGER;
 ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS output_tokens INTEGER;
+-- Crédits décomptés pour ce message (1 + pièces jointes) : c'est ce qui est remboursé en cas d'échec
+ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS credits INTEGER NOT NULL DEFAULT 1;
 
 CREATE TABLE IF NOT EXISTS daily_usage (
     day   DATE PRIMARY KEY,
@@ -294,22 +296,27 @@ class Reservation:
     remaining: int
 
 
-def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_seconds):
-    """Décompte UN message AVANT d'appeler OpenAI, en une seule transaction.
+def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_seconds, cost=1):
+    """Décompte les crédits d'UN message (cost) AVANT d'appeler OpenAI, en une seule transaction.
 
-    Vérifie dans l'ordre : compte existant, quota > 0, pas d'autre réponse en
-    cours, limite par minute/heure, plafond global du jour. Si une vérification
-    échoue, rien n'est modifié (ROLLBACK).
+    Vérifie dans l'ordre : compte existant, crédits suffisants, pas d'autre réponse
+    en cours, limite par minute/heure, plafond global de crédits du jour. Si une
+    vérification échoue, rien n'est modifié (ROLLBACK).
     """
+    cost = max(1, int(cost))
     with transaction() as cur:
         # FOR UPDATE : deux requêtes du même compte passent l'une après l'autre
         cur.execute("SELECT message_restant FROM users WHERE username = %s FOR UPDATE", (username,))
         row = cur.fetchone()
         if row is None:
             raise ReservationError(401, "session_expired", "Ta session a expiré. Reconnecte-toi pour continuer.")
-        if (row[0] or 0) <= 0:
-            raise ReservationError(402, "quota_exhausted", "Tu as utilisé tous tes messages. "
+        available = row[0] or 0
+        if available <= 0:
+            raise ReservationError(402, "quota_exhausted", "Tu as utilisé tous tes crédits. "
                                    "Demande à l'administrateur de t'en ajouter.")
+        if available < cost:
+            raise ReservationError(402, "not_enough_credits", f"Ce message coûte {cost} crédits mais il ne t'en reste "
+                                   f"que {available}. Retire une pièce jointe ou demande des crédits à l'administrateur.")
 
         cur.execute(
             """SELECT
@@ -338,26 +345,27 @@ def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_se
 
         # Plafond global : incrément atomique, refusé si la limite est atteinte
         cur.execute(
-            """INSERT INTO daily_usage (day, count) VALUES (current_date, 1)
-               ON CONFLICT (day) DO UPDATE SET count = daily_usage.count + 1
-               WHERE daily_usage.count < %s
+            """INSERT INTO daily_usage (day, count)
+               SELECT current_date, %(cost)s WHERE %(cost)s <= %(limit)s
+               ON CONFLICT (day) DO UPDATE SET count = daily_usage.count + %(cost)s
+               WHERE daily_usage.count + %(cost)s <= %(limit)s
                RETURNING day""",
-            (daily_limit,),
+            {"cost": cost, "limit": daily_limit},
         )
         day_row = cur.fetchone()
         if day_row is None:
-            log.warning("Plafond global quotidien atteint (%s messages)", daily_limit)
-            raise ReservationError(503, "daily_limit", "Le chatbot a atteint sa limite de messages pour "
+            log.warning("Plafond global quotidien atteint (%s crédits)", daily_limit)
+            raise ReservationError(503, "daily_limit", "Le chatbot a atteint sa limite d'utilisation pour "
                                    "aujourd'hui. Reviens demain !")
 
         cur.execute(
-            "UPDATE users SET message_restant = message_restant - 1 WHERE username = %s RETURNING message_restant",
-            (username,),
+            "UPDATE users SET message_restant = message_restant - %s WHERE username = %s RETURNING message_restant",
+            (cost, username),
         )
         remaining = cur.fetchone()[0]
         cur.execute(
-            "INSERT INTO usage_log (username, ip, day) VALUES (%s, %s, %s) RETURNING id",
-            (username, ip, day_row[0]),
+            "INSERT INTO usage_log (username, ip, day, credits) VALUES (%s, %s, %s, %s) RETURNING id",
+            (username, ip, day_row[0], cost),
         )
         return Reservation(cur.fetchone()[0], username, remaining)
 
@@ -368,13 +376,14 @@ def finish_reservation(usage_id, status, refund, input_tokens=None, output_token
         cur.execute(
             """UPDATE usage_log SET status = %s, finished_at = now(), input_tokens = %s, output_tokens = %s
                WHERE id = %s AND status = %s
-               RETURNING username, day""",
+               RETURNING username, day, credits""",
             (status, input_tokens, output_tokens, usage_id, STATUS_RESERVED),
         )
         row = cur.fetchone()
         if row and refund:
-            cur.execute("UPDATE users SET message_restant = message_restant + 1 WHERE username = %s", (row[0],))
-            cur.execute("UPDATE daily_usage SET count = GREATEST(count - 1, 0) WHERE day = %s", (row[1],))
+            username, day, credits = row
+            cur.execute("UPDATE users SET message_restant = message_restant + %s WHERE username = %s", (credits, username))
+            cur.execute("UPDATE daily_usage SET count = GREATEST(count - %s, 0) WHERE day = %s", (credits, day))
 
 
 def _human_delay(seconds):

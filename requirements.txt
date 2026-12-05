@@ -5,6 +5,8 @@ openai==2.31.0
 python-dotenv==1.2.2
 psycopg2-binary==2.9.13
 gunicorn==27.0.1
+Pillow==13.0.0          # photos jointes : vérification, nettoyage, redimensionnement
+pypdf==7.2.0            # PDF joints : extraction du texte
 
 # Dépendances indirectes (versions figées)
 annotated-types==0.7.0

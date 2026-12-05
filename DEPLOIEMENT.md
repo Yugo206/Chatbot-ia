@@ -75,7 +75,8 @@ Puis :
 
 ```bash
 python manage.py init-db
-python manage.py create-user alice --messages 50       # le mot de passe est demandé (ou généré)
+python manage.py create-user alice --credits 50        # le mot de passe est demandé (ou généré)
+python manage.py add-credits alice 20                  # plus tard, pour lui en donner d'autres
 python manage.py list-users
 ```
 
@@ -107,7 +108,10 @@ Ce que contient déjà `render.yaml` :
 **Bon à savoir.** Sur l'offre gratuite, Render **endort l'application après 15 minutes sans
 visite**.
 - La visite suivante attend environ une minute que le site se réveille.
-- Pour éviter cette attente, prends une offre payante.
+- Pendant ce temps, les visiteurs déjà venus une fois voient **la page d'attente du chatbot** (mascotte,
+  étapes, mini-jeu) au lieu de celle de Render. Elle ouvre le chatbot toute seule dès qu'il est prêt.
+  Détails dans le [README](README.md#la-page-dattente-pendant-le-réveil-du-serveur).
+- Pour supprimer complètement l'attente, prends une offre payante.
 
 ---
 
@@ -115,9 +119,10 @@ visite**.
 
 1. `https://ton-site/healthz` répond `{"ok": true}`.
 2. La page d'accueil affiche la connexion. Connecte-toi avec un compte de l'étape 3.
-3. Envoie un message : la réponse s'affiche au fur et à mesure et le compteur de messages baisse.
+3. Envoie un message : la réponse s'affiche au fur et à mesure et le compteur de crédits baisse.
+   Essaie aussi une photo (trombone) : le coût s'affiche avant l'envoi.
 4. Le lendemain, depuis ton ordinateur, lance `python manage.py usage`. Tu verras :
-   - les messages envoyés ;
+   - les crédits consommés et les messages envoyés ;
    - les tokens consommés ;
    - le coût estimé ;
    - les connexions ratées.
@@ -153,7 +158,10 @@ L'interface affiche toujours un message en français. Voici à quoi chacun corre
 | « Sa clé d'accès à l'IA est refusée » | Clé OpenAI invalide ou supprimée | Nouvelle clé dans `OPENAI_API_KEY`, puis redéploie |
 | « Le modèle d'IA choisi n'est pas accessible » | Modèle non autorisé pour le projet OpenAI | Autorise-le (étape 2) ou change `OPENAI_MODEL` |
 | « Le chatbot n'a plus de crédit chez OpenAI » | Budget atteint ou crédit épuisé | Page *Billing* d'OpenAI |
-| « Le chatbot a atteint sa limite de messages pour aujourd'hui » (pour tout le monde) | Plafond `GLOBAL_DAILY_MESSAGE_LIMIT` atteint | Normal : protection anti-abus. Augmente-le si besoin |
+| « Le chatbot a atteint sa limite d'utilisation pour aujourd'hui » (pour tout le monde) | Plafond `GLOBAL_DAILY_CREDIT_LIMIT` atteint | Normal : protection anti-abus. Augmente-le si besoin |
+| « Ce message coûte N crédits mais il ne t'en reste que M » | Pièces jointes trop coûteuses pour le solde | Retirer une pièce jointe, ou `python manage.py add-credits <nom> N` |
+| « Le PDF ne contient pas de texte lisible » | PDF scanné (images) | Envoyer des photos des pages à la place |
+| La page d'attente s'affiche alors que le site marche | Ancienne version gardée par le navigateur | Recharger la page. En dernier recours : `SERVICE_WORKER=0` |
 | « Une erreur inattendue s'est produite (référence ABC123) » | Bug | Cherche `ABC123` dans les journaux Render (onglet **Logs**) |
 
 Les journaux de l'hébergeur donnent toujours le détail technique. L'interface ne le montre jamais, pour

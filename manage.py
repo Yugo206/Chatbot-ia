@@ -3,9 +3,10 @@
 Exemples :
   python manage.py init-db
   python manage.py hash-passwords          # migre TOUS les mots de passe en clair
-  python manage.py create-user alice --messages 50
+  python manage.py create-user alice --credits 50
   python manage.py set-password alice
-  python manage.py set-messages alice 100
+  python manage.py set-credits alice 100     # 1 message = 1 crédit, chaque pièce jointe en ajoute
+  python manage.py add-credits alice 20      # en ajoute 20 à ce qu'il reste
   python manage.py list-users
   python manage.py usage                   # consommation récente et coût estimé
   python manage.py cleanup                 # supprime les vieux journaux
@@ -72,7 +73,7 @@ def cmd_create_user(args):
             "INSERT INTO users (username, mdp, message_restant) VALUES (%s, %s, %s)",
             (args.username, db.hash_password(password), args.messages),
         )
-    print(f"Utilisateur {args.username!r} créé avec {args.messages} messages.")
+    print(f"Utilisateur {args.username!r} créé avec {args.messages} crédits.")
     if generated:
         print(f"Mot de passe généré (à transmettre de façon sûre, il ne sera plus affiché) : {password}")
 
@@ -88,12 +89,26 @@ def cmd_set_password(args):
         print(f"Nouveau mot de passe : {password}")
 
 
-def cmd_set_messages(args):
+def cmd_set_credits(args):
+    if args.credits < 0:
+        sys.exit("Le nombre de crédits ne peut pas être négatif.")
     with db.transaction() as cur:
-        cur.execute("UPDATE users SET message_restant = %s WHERE username = %s", (args.messages, args.username))
+        cur.execute("UPDATE users SET message_restant = %s WHERE username = %s", (args.credits, args.username))
         if cur.rowcount == 0:
             sys.exit(f"Utilisateur {args.username!r} introuvable.")
-    print(f"{args.username!r} a maintenant {args.messages} messages.")
+    print(f"{args.username!r} a maintenant {args.credits} crédits.")
+
+
+def cmd_add_credits(args):
+    with db.transaction() as cur:
+        cur.execute(
+            "UPDATE users SET message_restant = GREATEST(message_restant + %s, 0) WHERE username = %s RETURNING message_restant",
+            (args.credits, args.username),
+        )
+        row = cur.fetchone()
+        if row is None:
+            sys.exit(f"Utilisateur {args.username!r} introuvable.")
+    print(f"{args.username!r} a maintenant {row[0]} crédits.")
 
 
 def cmd_delete_user(args):
@@ -110,7 +125,7 @@ def cmd_list_users(_args):
         rows = cur.fetchall()
     for username, remaining, stored in rows:
         state = "haché" if db.is_hashed(stored) else "EN CLAIR (lance hash-passwords)"
-        print(f"{username:<30} {remaining:>6} messages   mot de passe {state}")
+        print(f"{username:<30} {remaining:>6} crédits   mot de passe {state}")
     if not rows:
         print("Aucun utilisateur.")
 
@@ -120,9 +135,9 @@ def cmd_usage(_args):
         cur.execute("SELECT day, count FROM daily_usage WHERE day > current_date - 7 ORDER BY day")
         days = cur.fetchall()
         cur.execute(
-            """SELECT username, count(*) FROM usage_log
+            """SELECT username, count(*), coalesce(sum(credits), 0) FROM usage_log
                WHERE created_at > now() - interval '24 hours' AND status <> %s
-               GROUP BY username ORDER BY 2 DESC LIMIT 20""",
+               GROUP BY username ORDER BY 3 DESC LIMIT 20""",
             (db.STATUS_REFUNDED,),
         )
         top = cur.fetchall()
@@ -135,7 +150,7 @@ def cmd_usage(_args):
         tokens = cur.fetchall()
     price_in = float(os.environ.get("AI_PRICE_INPUT_PER_M", "0.10"))
     price_out = float(os.environ.get("AI_PRICE_OUTPUT_PER_M", "0.50"))
-    print("Messages par jour (7 derniers jours) :")
+    print("Crédits consommés par jour (7 derniers jours) :")
     for day, count in days:
         print(f"  {day}  {count}")
     total_in = sum(t[1] for t in tokens)
@@ -144,8 +159,8 @@ def cmd_usage(_args):
     print(f"Tokens sur 30 jours : {total_in} en entrée, {total_out} en sortie "
           f"-> coût estimé {cost:.4f} $ (tarifs {price_in} $ / {price_out} $ par million, à vérifier chez OpenAI)")
     print("Plus gros consommateurs (24 h) :")
-    for username, count in top:
-        print(f"  {username:<30} {count}")
+    for username, count, credits in top:
+        print(f"  {username:<30} {count} messages, {credits} crédits")
     print(f"Connexions ratées (24 h) : {failures}")
 
 
@@ -168,7 +183,8 @@ def main():
 
     p = sub.add_parser("create-user", help="crée un compte")
     p.add_argument("username")
-    p.add_argument("--messages", type=int, default=20)
+    p.add_argument("--credits", "--messages", dest="messages", type=int, default=20,
+                   help="crédits de départ (1 message = 1 crédit)")
     p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
     p.set_defaults(func=cmd_create_user)
 
@@ -177,10 +193,15 @@ def main():
     p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
     p.set_defaults(func=cmd_set_password)
 
-    p = sub.add_parser("set-messages", help="fixe le nombre de messages restants")
+    p = sub.add_parser("set-credits", aliases=["set-messages"], help="fixe le nombre de crédits restants")
     p.add_argument("username")
-    p.add_argument("messages", type=int)
-    p.set_defaults(func=cmd_set_messages)
+    p.add_argument("credits", type=int)
+    p.set_defaults(func=cmd_set_credits)
+
+    p = sub.add_parser("add-credits", help="ajoute (ou retire, si négatif) des crédits")
+    p.add_argument("username")
+    p.add_argument("credits", type=int)
+    p.set_defaults(func=cmd_add_credits)
 
     p = sub.add_parser("delete-user", help="supprime un compte")
     p.add_argument("username")

@@ -129,13 +129,14 @@ class ConversationStore:
                 return []
             return list(messages)  # copie : personne ne modifie l'historique stocké par erreur
 
-    def append(self, username, user_message, assistant_message):
+    def append(self, username, user_message, assistant_message, attachments=None):
+        """attachments : liste de {"name", "kind"} (les fichiers eux-mêmes ne sont jamais gardés)."""
+        user_entry = {"role": "user", "content": user_message}
+        if attachments:
+            user_entry["attachments"] = [{"name": a["name"], "kind": a["kind"]} for a in attachments]
         with self._lock:
             _, messages = self._data.pop(username, (0, []))
-            messages = messages + [
-                {"role": "user", "content": user_message},
-                {"role": "assistant", "content": assistant_message},
-            ]
+            messages = messages + [user_entry, {"role": "assistant", "content": assistant_message}]
             self._data[username] = (time.monotonic(), messages[-self.max_messages:])
             while len(self._data) > self.max_users:
                 self._data.popitem(last=False)

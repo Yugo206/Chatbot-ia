@@ -53,8 +53,9 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(ai, "_adjustments", {})
     monkeypatch.setattr(server, "stream_queue", server.FairQueue(slots=1, max_waiting=20))
     monkeypatch.setattr(server, "conversations", server.ConversationStore(max_messages=10))
-    for limiter in (server.flood_limiter, server.login_limiter, server.stream_limiter):
+    for limiter in (server.flood_limiter, server.login_limiter, server.stream_limiter, server.upload_limiter):
         limiter.reset()
+    server.attachment_store.clear()
     server._health["at"] = 0.0
     yield fake
 

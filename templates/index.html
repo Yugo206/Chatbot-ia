@@ -12,9 +12,11 @@
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
 <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='wait.css') }}">
 <!-- Bibliothèques servies par le site lui-même, versions figées (pas de CDN) -->
 <script src="{{ url_for('static', filename='vendor/marked-18.4.0.umd.js') }}" defer></script>
 <script src="{{ url_for('static', filename='vendor/purify-3.5.1.min.js') }}" defer></script>
+<script src="{{ url_for('static', filename='wait.js') }}" defer></script>
 <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 
@@ -32,23 +34,19 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4M12 17.5v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3v5h5M9 13h6M9 17h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M21 16l-5-5-9 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.7 0-2.5 1-2.5 2s1 1.6 2.5 2c1.5.4 2.5 1 2.5 2s-.8 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12.5l3 3 5-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2.3-1.6M2 9.5a15 15 0 0 1 4.4-2.8M22 9.5A15 15 0 0 0 11 5.1M12 20h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
-<!-- ============ Démarrage (réveil du serveur et de la base Supabase) ============ -->
+<!-- ============ Démarrage (réveil de la base Supabase) : même écran que la page d'attente ============ -->
 <div id="startup" class="startup" hidden>
-  <div class="startup-card" role="status" aria-live="polite">
-    <img class="startup-logo" src="{{ url_for('static', filename='icons/favicon.svg') }}" alt="" width="64" height="64">
-    <h1>Démarrage du chatbot</h1>
-    <ol class="steps">
-      <li id="stepServer" class="step is-active"><span class="step-dot"></span>Connexion au serveur</li>
-      <li id="stepDb" class="step"><span class="step-dot"></span>Réveil de la base de données</li>
-    </ol>
-    <p id="startupMessage" class="startup-message">Quand le chatbot n'a pas servi depuis un moment, sa base de données se met en veille. Elle redémarre en quelques secondes.</p>
-    <p id="startupTimer" class="muted small"></p>
-    <button id="startupRetry" class="btn secondary" type="button" hidden>Réessayer maintenant</button>
-    <p id="startupAdmin" class="muted small" hidden>Si tu es l'administrateur : vérifie dans le tableau de bord Supabase que le projet n'est pas en pause (bouton « Restore »).</p>
-  </div>
+{% include "_wait.html" %}
 </div>
 
 <!-- ============ Connexion ============ -->
@@ -86,7 +84,7 @@
       <span id="demoBadge" class="badge" title="Les réponses sont simulées : aucune vraie IA n'est appelée" hidden>Mode démo</span>
     </div>
     <div class="topbar-actions">
-      <span id="quota" class="pill" title="Nombre de messages que tu peux encore envoyer"></span>
+      <span id="quota" class="pill" title="Crédits restants : 1 message = 1 crédit, chaque pièce jointe en ajoute"></span>
       <button id="newChatBtn" class="btn ghost" type="button" title="Commencer une nouvelle conversation">
         <svg class="icon"><use href="#i-plus"/></svg><span class="label">Nouvelle conversation</span>
       </button>
@@ -96,7 +94,9 @@
         </button>
         <div id="userMenu" class="menu" role="menu" hidden>
           <p id="menuInfo" class="menu-info"></p>
-          <button id="printConvBtn" class="menu-item" type="button" role="menuitem" title="Imprimer toute la conversation ou l'enregistrer en PDF"><svg class="icon"><use href="#i-print"/></svg>Imprimer la conversation</button>
+          <button id="menuCopyBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-copy"/></svg>Copier des messages…</button>
+          <button id="menuPrintBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-print"/></svg>Imprimer ou PDF…</button>
+          <button id="menuShareBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-share"/></svg>Partager…</button>
           <button id="logoutBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-logout"/></svg>Se déconnecter</button>
         </div>
       </div>
@@ -118,6 +118,7 @@
         <button class="suggestion" type="button" data-prompt="Montre-moi un exemple simple de boucle en Python et explique-le ligne par ligne."><strong>🧑‍💻 Coder</strong><span>Une boucle en Python, expliquée</span></button>
         <button class="suggestion" type="button" data-prompt="Pose-moi 3 questions pour réviser les fractions, une par une."><strong>🧠 Réviser</strong><span>3 questions sur les fractions</span></button>
       </div>
+      <p id="attachHelp" class="muted small attach-help" hidden>📎 Tu peux aussi joindre des photos et des fichiers (PDF, texte), ou coller une capture d'écran.</p>
       <p id="demoHelp" class="demo-help" hidden>Mode démo : ajoute <code>#code</code>, <code>#lent</code>, <code>#long</code>, <code>#erreur-credit</code>, <code>#erreur-surcharge</code> ou <code>#erreur-coupure</code> à ton message pour voir comment l'interface réagit.</p>
     </div>
     <div id="messages" class="messages" role="log" aria-label="Conversation"></div>
@@ -125,20 +126,57 @@
 
   <button id="scrollDown" class="scroll-down" type="button" aria-label="Aller en bas de la conversation" hidden><svg class="icon"><use href="#i-down"/></svg></button>
 
+  <div id="dropOverlay" class="drop-overlay" hidden><div><svg class="icon"><use href="#i-clip"/></svg>Dépose tes photos ou fichiers ici</div></div>
+
   <footer class="composer-area">
+    <!-- Barre de sélection : remplace la zone de saisie pendant qu'on choisit des messages -->
+    <div id="selectionBar" class="selection-bar" hidden>
+      <div class="selection-info">
+        <strong id="selectionCount" aria-live="polite">Aucun message sélectionné</strong>
+        <button id="selectAllBtn" class="link-btn" type="button">Tout sélectionner</button>
+      </div>
+      <div class="selection-actions">
+        <button id="selCopyBtn" class="btn secondary small" type="button" data-action="copy"><svg class="icon"><use href="#i-copy"/></svg>Copier</button>
+        <button id="selPrintBtn" class="btn secondary small" type="button" data-action="print"><svg class="icon"><use href="#i-print"/></svg>Imprimer</button>
+        <button id="selShareBtn" class="btn secondary small" type="button" data-action="share"><svg class="icon"><use href="#i-share"/></svg>Partager</button>
+        <button id="selCancelBtn" class="btn ghost small" type="button">Annuler</button>
+      </div>
+    </div>
+
     <form id="composer" class="composer" autocomplete="off">
-      <label class="sr-only" for="msg">Ton message</label>
-      <textarea id="msg" rows="1" placeholder="Pose ta question…" maxlength="1000"></textarea>
-      <button id="sendBtn" class="send-btn" type="submit" aria-label="Envoyer" title="Envoyer (Entrée)"><svg class="icon"><use href="#i-send"/></svg></button>
-      <button id="stopBtn" class="send-btn stop" type="button" aria-label="Arrêter la réponse" title="Arrêter la réponse (Échap)" hidden><svg class="icon"><use href="#i-stop"/></svg></button>
+      <ul id="attachTray" class="attach-tray" aria-label="Pièces jointes" hidden></ul>
+      <div class="composer-row">
+        <button id="attachBtn" class="attach-btn" type="button" aria-label="Joindre une photo ou un fichier" title="Joindre des photos ou des fichiers (PDF, texte…)"><svg class="icon"><use href="#i-clip"/></svg></button>
+        <input id="fileInput" type="file" multiple hidden>
+        <label class="sr-only" for="msg">Ton message</label>
+        <textarea id="msg" rows="1" placeholder="Pose ta question…" maxlength="1000"></textarea>
+        <button id="sendBtn" class="send-btn" type="submit" aria-label="Envoyer" title="Envoyer (Entrée)"><svg class="icon"><use href="#i-send"/></svg></button>
+        <button id="stopBtn" class="send-btn stop" type="button" aria-label="Arrêter la réponse" title="Arrêter la réponse (Échap)" hidden><svg class="icon"><use href="#i-stop"/></svg></button>
+      </div>
     </form>
     <div class="composer-meta">
       <span id="composerHint" class="muted">Entrée pour envoyer · Maj+Entrée pour aller à la ligne</span>
+      <span id="costHint" class="cost-hint" hidden></span>
       <span id="counter" class="counter"></span>
     </div>
     <p class="disclaimer">L'IA peut se tromper : vérifie les informations importantes.</p>
   </footer>
 </div>
+
+<!-- ============ Partage ============ -->
+<dialog id="shareDialog" class="dialog" aria-labelledby="shareTitle">
+  <div class="dialog-card">
+    <h2 id="shareTitle">Partager</h2>
+    <p id="shareSummary" class="muted small"></p>
+    <div class="share-options">
+      <button id="shareNativeBtn" class="share-option" type="button" hidden><span class="share-emoji" aria-hidden="true">📤</span><span><strong>Envoyer…</strong><small>WhatsApp, Messages, e-mail… selon ton appareil</small></span></button>
+      <button id="shareCopyBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">📋</span><span><strong>Copier le texte</strong><small>Pour le coller où tu veux</small></span></button>
+      <button id="shareDownloadBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">💾</span><span><strong>Télécharger</strong><small>Fichier texte (.md) qui s'ouvre partout</small></span></button>
+      <button id="shareMailBtn" class="share-option" type="button"><span class="share-emoji" aria-hidden="true">✉️</span><span><strong>Par e-mail</strong><small>Ouvre ta messagerie avec le texte prêt</small></span></button>
+    </div>
+    <button id="shareCloseBtn" class="btn ghost small block" type="button">Fermer</button>
+  </div>
+</dialog>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div id="srStatus" class="sr-only" aria-live="polite"></div>

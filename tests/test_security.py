@@ -231,7 +231,7 @@ def test_limite_par_minute(browser, monkeypatch):
 
 
 def test_plafond_global_quotidien(browser, monkeypatch):
-    monkeypatch.setattr(server, "GLOBAL_DAILY_MESSAGE_LIMIT", 2)
+    monkeypatch.setattr(server, "GLOBAL_DAILY_CREDIT_LIMIT", 2)
     a, c = browser(), browser()
     a.login("alice")
     c.login("carol")

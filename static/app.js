@@ -4,19 +4,26 @@
     const $ = (id) => document.getElementById(id);
 
     const els = {
-        startup: $("startup"), stepServer: $("stepServer"), stepDb: $("stepDb"),
-        startupMessage: $("startupMessage"), startupTimer: $("startupTimer"),
-        startupRetry: $("startupRetry"), startupAdmin: $("startupAdmin"),
+        startup: $("startup"),
         login: $("login"), loginForm: $("loginForm"), loginUsername: $("loginUsername"),
         loginPassword: $("loginPassword"), togglePassword: $("togglePassword"), capsWarning: $("capsWarning"),
         loginError: $("loginError"), loginNotice: $("loginNotice"), loginBtn: $("loginBtn"),
         app: $("app"), demoBadge: $("demoBadge"), quota: $("quota"), newChatBtn: $("newChatBtn"),
         userBtn: $("userBtn"), userMenu: $("userMenu"), userInitial: $("userInitial"), userName: $("userName"),
-        menuInfo: $("menuInfo"), logoutBtn: $("logoutBtn"), printConvBtn: $("printConvBtn"), offlineBanner: $("offlineBanner"),
+        menuInfo: $("menuInfo"), logoutBtn: $("logoutBtn"),
+        menuCopyBtn: $("menuCopyBtn"), menuPrintBtn: $("menuPrintBtn"), menuShareBtn: $("menuShareBtn"),
+        offlineBanner: $("offlineBanner"),
         chat: $("chat"), welcome: $("welcome"), welcomeTitle: $("welcomeTitle"), demoHelp: $("demoHelp"),
-        messages: $("messages"), scrollDown: $("scrollDown"),
+        attachHelp: $("attachHelp"), messages: $("messages"), scrollDown: $("scrollDown"), dropOverlay: $("dropOverlay"),
         composer: $("composer"), input: $("msg"), sendBtn: $("sendBtn"), stopBtn: $("stopBtn"),
-        counter: $("counter"), composerHint: $("composerHint"),
+        attachBtn: $("attachBtn"), fileInput: $("fileInput"), attachTray: $("attachTray"),
+        counter: $("counter"), composerHint: $("composerHint"), costHint: $("costHint"),
+        composerMeta: document.querySelector(".composer-meta"),
+        selectionBar: $("selectionBar"), selectionCount: $("selectionCount"), selectAllBtn: $("selectAllBtn"),
+        selCopyBtn: $("selCopyBtn"), selPrintBtn: $("selPrintBtn"), selShareBtn: $("selShareBtn"), selCancelBtn: $("selCancelBtn"),
+        shareDialog: $("shareDialog"), shareSummary: $("shareSummary"), shareNativeBtn: $("shareNativeBtn"),
+        shareCopyBtn: $("shareCopyBtn"), shareDownloadBtn: $("shareDownloadBtn"), shareMailBtn: $("shareMailBtn"),
+        shareCloseBtn: $("shareCloseBtn"),
         toasts: $("toasts"), srStatus: $("srStatus"), printArea: $("printArea"),
     };
 
@@ -29,6 +36,8 @@
         model: "",
         busy: false,
         controller: null,
+        credits: { message: 1, image: 1, chars_per_credit: 20000 },
+        attach: { enabled: false, max_per_message: 4, max_image_mb: 10, max_document_mb: 5, accept: "", formats: "" },
     };
 
     // =================================================================== utilitaires DOM
@@ -58,9 +67,22 @@
         return b;
     }
 
+    function iconButton(iconName, label, className) {
+        const b = el("button", className);
+        b.type = "button";
+        b.setAttribute("aria-label", label);
+        b.title = label;
+        b.appendChild(icon(iconName));
+        return b;
+    }
+
+    const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
     function toast(text, kind = "info", ms = 3500) {
         const t = el("div", "toast" + (kind === "error" ? " is-error" : kind === "ok" ? " is-ok" : ""), text);
         els.toasts.appendChild(t);
+        while (els.toasts.children.length > 2) els.toasts.firstElementChild.remove();   // pas de pile qui cache la page
         setTimeout(() => t.remove(), ms);
     }
 
@@ -68,8 +90,6 @@
         els.srStatus.textContent = "";
         setTimeout(() => { els.srStatus.textContent = text; }, 50);
     }
-
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     async function copyText(text) {
         try {
@@ -87,6 +107,12 @@
             area.remove();
             return ok;
         }
+    }
+
+    function formatSize(bytes) {
+        return bytes >= 1024 * 1024
+            ? `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} Mo`
+            : `${Math.max(1, Math.round(bytes / 1024))} Ko`;
     }
 
     // =================================================================== rendu Markdown sécurisé
@@ -164,7 +190,8 @@
         db_unavailable: "Démarrage en cours",
         session_expired: "Session expirée",
         csrf: "Page à recharger",
-        quota_exhausted: "Plus de messages disponibles",
+        quota_exhausted: "Plus de crédits",
+        not_enough_credits: "Pas assez de crédits",
         user_rate_limited: "Doucement !",
         too_many_requests: "Doucement !",
         daily_limit: "Limite du jour atteinte",
@@ -173,6 +200,9 @@
         busy_reply: "Une réponse est déjà en cours",
         message_too_long: "Message trop long",
         message_empty: "Message vide",
+        attachment_expired: "Pièce jointe expirée",
+        too_many_attachments: "Trop de pièces jointes",
+        attachments_disabled: "Fichiers désactivés",
         ai_busy: "L'IA est très demandée",
         ai_timeout: "L'IA ne répond pas",
         ai_unreachable: "IA injoignable",
@@ -185,7 +215,8 @@
         interrupted: "Réponse interrompue",
     };
     const INFO_CODES = new Set(["user_rate_limited", "too_many_requests", "daily_limit", "queue_full", "queue_timeout",
-        "busy_reply", "quota_exhausted", "message_too_long", "conversation_too_long", "server_starting", "db_unavailable"]);
+        "busy_reply", "quota_exhausted", "not_enough_credits", "message_too_long", "conversation_too_long",
+        "server_starting", "db_unavailable", "attachment_expired", "too_many_attachments"]);
     const RETRYABLE_CODES = new Set(["network", "offline", "server_starting", "server_error", "db_unavailable",
         "user_rate_limited", "too_many_requests", "queue_full", "queue_timeout", "busy_reply", "ai_busy",
         "ai_timeout", "ai_unreachable", "ai_down", "ai_error", "interrupted"]);
@@ -196,7 +227,7 @@
             : new AppError("network", "Impossible de joindre le serveur. Il est peut-être en train de redémarrer : réessaie dans quelques secondes.", { retryAfter: 5 });
     }
 
-    function errorFromResponse(res, data) {
+    function errorFromResponse(res, data, path) {
         const retryAfter = (data && data.retry_after) || Number(res.headers.get("Retry-After")) || null;
         if (data && typeof data.error === "string") {
             return new AppError(data.code || "server_error", data.error, { retryAfter });
@@ -206,7 +237,9 @@
             return new AppError("server_starting", "Le serveur est en train de démarrer ou de redémarrer. Réessaie dans quelques secondes.", { retryAfter: retryAfter || 5 });
         }
         if (res.status === 413) {
-            return new AppError("message_too_long", "Ton message est trop volumineux. Raccourcis-le puis réessaie.");
+            return path.startsWith("/attachments")
+                ? new AppError("file_too_large", "Ce fichier est trop lourd pour être envoyé.")
+                : new AppError("message_too_long", "Ton message est trop volumineux. Raccourcis-le puis réessaie.");
         }
         if (res.status === 429) {
             return new AppError("too_many_requests", "Trop de requêtes d'un coup. Patiente un peu puis réessaie.", { retryAfter: retryAfter || 30 });
@@ -216,7 +249,7 @@
 
     // =================================================================== accès au serveur
 
-    async function api(path, { method = "GET", body, signal, csrfRetry = true } = {}) {
+    async function api(path, { method = "GET", body, form, signal, csrfRetry = true } = {}) {
         const headers = { "Accept": "application/json" };
         if (method !== "GET") headers["X-CSRF-Token"] = state.csrf;
         if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -224,7 +257,7 @@
         try {
             res = await fetch(path, {
                 method, headers, signal, credentials: "same-origin", cache: "no-store",
-                body: body === undefined ? undefined : JSON.stringify(body),
+                body: form !== undefined ? form : body === undefined ? undefined : JSON.stringify(body),
             });
         } catch (e) {
             if (e.name === "AbortError") throw e;
@@ -241,81 +274,11 @@
             // Jeton de sécurité périmé (onglet resté ouvert longtemps) : on en reprend un et on réessaie une fois
             if (res.status === 403 && data && data.code === "csrf" && csrfRetry) {
                 await api("/me");
-                return api(path, { method, body, signal, csrfRetry: false });
+                return api(path, { method, body, form, signal, csrfRetry: false });
             }
-            throw errorFromResponse(res, data);
+            throw errorFromResponse(res, data, path);
         }
         return { res, data };
-    }
-
-    // =================================================================== démarrage (serveur + base Supabase)
-
-    function setStep(step, status) {
-        step.classList.remove("is-active", "is-done", "is-error");
-        if (status) step.classList.add("is-" + status);
-    }
-
-    async function waitForBackend() {
-        const started = Date.now();
-        let retryNow = null;
-        let visible = false;
-        const showTimer = setTimeout(() => { els.startup.hidden = false; visible = true; }, 500);
-        const tick = setInterval(() => {
-            const s = Math.round((Date.now() - started) / 1000);
-            els.startupTimer.textContent = `Temps écoulé : ${s} s`;
-            if (s >= 45 && s < 90) {
-                els.startupMessage.textContent = "C'est un peu plus long que d'habitude : la base de données redémarre après une longue période d'inactivité. Merci de patienter.";
-            }
-            if (s >= 90) {
-                els.startupRetry.hidden = false;
-                els.startupAdmin.hidden = false;
-            }
-        }, 1000);
-        els.startupRetry.onclick = () => { if (retryNow) retryNow(); };
-
-        try {
-            for (;;) {
-                let delay = 3000;
-                try {
-                    const res = await fetch("/health", { cache: "no-store" });
-                    const isJson = (res.headers.get("Content-Type") || "").includes("application/json");
-                    if (!isJson) {
-                        setStep(els.stepServer, "active");
-                        els.startupMessage.textContent = "Le serveur démarre (cela peut prendre jusqu'à une minute après une période d'inactivité)...";
-                    } else {
-                        const data = await res.json();
-                        setStep(els.stepServer, "done");
-                        if (data.ready) {
-                            setStep(els.stepDb, "done");
-                            return;
-                        }
-                        if (data.state === "misconfigured") {
-                            setStep(els.stepDb, "error");
-                            els.startupMessage.textContent = data.message;
-                            els.startupRetry.hidden = false;
-                            delay = 10000;
-                        } else {
-                            setStep(els.stepDb, "active");
-                            if (Date.now() - started < 45000) els.startupMessage.textContent = data.message || "La base de données se réveille...";
-                        }
-                    }
-                } catch (_) {
-                    setStep(els.stepServer, "active");
-                    els.startupMessage.textContent = navigator.onLine === false
-                        ? "Tu sembles hors ligne. Vérifie ta connexion internet."
-                        : "Connexion au serveur... Il est peut-être en train de démarrer.";
-                }
-                await new Promise((resolve) => {
-                    retryNow = resolve;
-                    setTimeout(resolve, delay);
-                });
-            }
-        } finally {
-            clearTimeout(showTimer);
-            clearInterval(tick);
-            if (visible) await sleep(250);
-            els.startup.hidden = true;
-        }
     }
 
     // =================================================================== session
@@ -327,13 +290,19 @@
         }
         state.demo = Boolean(data.demo);
         state.model = data.model || "";
+        if (data.credits) state.credits = data.credits;
+        if (data.attachments) state.attach = data.attachments;
         els.demoBadge.hidden = !state.demo;
         els.demoHelp.hidden = !state.demo;
+        els.attachBtn.hidden = !state.attach.enabled;
+        els.attachHelp.hidden = !state.attach.enabled;
+        els.fileInput.accept = state.attach.accept || "";
         updateCounter();
     }
 
     function showLogin(notice = "", kind = "info") {
         abortCurrent();
+        endSelection();
         els.app.hidden = true;
         els.login.hidden = false;
         els.loginError.hidden = true;
@@ -408,6 +377,7 @@
             await api("/logout", { method: "POST" });
         } catch (_) { /* on déconnecte l'interface quoi qu'il arrive */ }
         clearMessages();
+        clearTray({ forgetOnServer: false });   // le serveur les a déjà effacées à la déconnexion
         state.username = "";
         showLogin("Tu es bien déconnecté. À bientôt !");
     }
@@ -415,19 +385,19 @@
     function setQuota(n) {
         if (typeof n !== "number") return;
         state.remaining = n;
-        const long = n === 0 ? "Plus de messages" : `${n} message${n > 1 ? "s" : ""} restant${n > 1 ? "s" : ""}`;
-        // Version courte affichée sur petit écran ; la longue reste lue par les lecteurs d'écran
-        const short = el("span", "quota-short", `${n} msg`);
+        const long = n === 0 ? "Plus de crédits" : plural(n, "crédit");
+        // Version courte sur petit écran (le nombre, avec la pièce) ; la longue reste lue par les lecteurs d'écran
+        const short = el("span", "quota-short", String(n));
         short.setAttribute("aria-hidden", "true");
-        els.quota.replaceChildren(el("span", "quota-long", long), short);
+        els.quota.replaceChildren(icon("coin"), el("span", "quota-long", long), short);
         els.quota.classList.toggle("is-low", n > 0 && n <= 3);
         els.quota.classList.toggle("is-empty", n === 0);
         const empty = n === 0;
         els.input.disabled = empty;
         els.input.placeholder = empty
-            ? "Tu as utilisé tous tes messages. Demande à l'administrateur de t'en ajouter."
+            ? "Tu n'as plus de crédits. Demande à l'administrateur de t'en ajouter."
             : "Pose ta question…";
-        updateCounter();
+        updateCost();
     }
 
     async function refreshQuota() {
@@ -449,13 +419,16 @@
         const open = els.userMenu.hidden;
         els.userMenu.hidden = !open;
         els.userBtn.setAttribute("aria-expanded", String(open));
-        if (open) els.printConvBtn.focus();
+        if (open) els.menuCopyBtn.focus();
     });
     document.addEventListener("click", (e) => {
         if (!els.userMenu.hidden && !els.userMenu.contains(e.target)) closeMenu();
     });
 
     // =================================================================== conversation
+
+    // Ligne affichée -> ce qu'elle contient (pour copier, imprimer, partager)
+    const rowInfo = new WeakMap();
 
     function hasMessages() {
         return els.messages.children.length > 0;
@@ -467,6 +440,7 @@
     }
 
     function clearMessages() {
+        endSelection();
         els.messages.replaceChildren();
         updateWelcome();
     }
@@ -489,25 +463,56 @@
         els.chat.scrollTo({ top: els.chat.scrollHeight });
     });
 
-    function addUserMessage(text) {
+    function attachmentList(attachments) {
+        const list = el("div", "msg-attachments");
+        for (const a of attachments) {
+            if (a.kind === "image" && a.preview) {
+                const link = el("a", "msg-thumb");
+                link.href = a.preview;
+                link.target = "_blank";
+                link.title = `${a.name} (ouvrir en grand)`;
+                const img = document.createElement("img");
+                img.src = a.preview;
+                img.alt = a.name;
+                link.appendChild(img);
+                list.appendChild(link);
+            } else {
+                const chip = el("span", "msg-file");
+                chip.append(icon(a.kind === "image" ? "image" : "file"), el("span", "", a.name));
+                list.appendChild(chip);
+            }
+        }
+        return list;
+    }
+
+    function addUserMessage(text, attachments = []) {
         const row = el("div", "msg user");
-        row.appendChild(el("div", "bubble", text));
+        const wrap = el("div", "user-wrap");
+        if (attachments.length) wrap.appendChild(attachmentList(attachments));
+        if (text) wrap.appendChild(el("div", "bubble", text));
+        const actions = el("div", "user-actions");
+        const copy = iconButton("copy", "Copier ce message", "mini-action");
+        copy.addEventListener("click", async () => {
+            const ok = await copyText(text || attachments.map((a) => a.name).join(", "));
+            toast(ok ? "Message copié !" : "Impossible de copier automatiquement. Sélectionne le texte à la main.", ok ? "ok" : "error");
+        });
+        actions.appendChild(copy);
+        wrap.appendChild(actions);
+        row.appendChild(wrap);
+        rowInfo.set(row, { role: "user", text, attachments: attachments.map(({ name, kind }) => ({ name, kind })) });
         els.messages.appendChild(row);
         updateWelcome();
         scrollToBottom(true);
         return row;
     }
 
-    const botRows = new WeakMap();   // ligne affichée -> BotMessage (pour imprimer la conversation)
-
     class BotMessage {
-        constructor(question) {
-            this.question = question;
+        constructor() {
             this.text = "";
             this.notices = [];
             this.failed = false;
             this.root = el("div", "msg bot");
-            botRows.set(this.root, this);
+            rowInfo.set(this.root, { role: "assistant", bot: this });
             this.root.appendChild(el("div", "avatar"));
             this.body = el("div", "body");
             this.content = el("div", "content");
@@ -553,19 +558,29 @@
             this.body.insertBefore(el("p", "notice-line", text), this.status);
         }
 
+        // Cette réponse et la question juste avant (préselectionnées pour imprimer / partager)
+        exchangeRows() {
+            const prev = this.root.previousElementSibling;
+            return prev && prev.classList.contains("user") ? [prev, this.root] : [this.root];
+        }
+
         finish() {
             this.clearStatus();
             this.render();
             const actions = el("div", "actions");
             const copy = button("Copier", "copy");
+            copy.title = "Copier cette réponse";
             copy.addEventListener("click", async () => {
                 const ok = await copyText(this.text);
                 toast(ok ? "Réponse copiée !" : "Impossible de copier automatiquement. Sélectionne le texte à la main.", ok ? "ok" : "error");
             });
             const print = button("Imprimer", "print");
-            print.title = "Imprimer cette réponse ou l'enregistrer en PDF";
-            print.addEventListener("click", () => printExchanges([this], "Question et réponse"));
-            actions.append(copy, print);
+            print.title = "Imprimer ou enregistrer en PDF (tu peux ajouter d'autres messages)";
+            print.addEventListener("click", () => startSelection("print", this.exchangeRows()));
+            const share = button("Partager", "share");
+            share.title = "Partager (tu peux ajouter d'autres messages)";
+            share.addEventListener("click", () => startSelection("share", this.exchangeRows()));
+            actions.append(copy, print, share);
             this.body.appendChild(actions);
         }
 
@@ -632,13 +647,11 @@
     }
 
     function restoreConversation(messages) {
-        let lastQuestion = "";
         for (const m of messages) {
             if (m.role === "user") {
-                lastQuestion = m.content;
-                addUserMessage(m.content);
+                addUserMessage(m.content, m.attachments || []);
             } else if (m.role === "assistant") {
-                const bot = new BotMessage(lastQuestion);
+                const bot = new BotMessage();
                 bot.text = m.content;
                 bot.finish();
             }
@@ -659,6 +672,141 @@
             if (err.code === "session_expired") return showLogin(err.message);
             toast(err.message, "error", 5000);
         }
+    }
+
+    // =================================================================== pièces jointes
+
+    const tray = [];   // { file, name, kind, status: uploading|ready|error, id, credits, preview, error, controller, chip }
+
+    function addFiles(fileList) {
+        if (!state.attach.enabled) return;
+        if (state.remaining === 0) {
+            toast("Tu n'as plus de crédits : impossible d'ajouter des pièces jointes.", "error", 5000);
+            return;
+        }
+        for (const file of fileList) {
+            if (tray.length >= state.attach.max_per_message) {
+                toast(`${state.attach.max_per_message} pièces jointes maximum par message.`, "error", 5000);
+                break;
+            }
+            const kind = (file.type || "").startsWith("image/") ? "image" : "document";
+            const maxMb = kind === "image" ? state.attach.max_image_mb : state.attach.max_document_mb;
+            if (file.size > maxMb * 1024 * 1024) {
+                toast(`« ${file.name} » est trop lourd (${formatSize(file.size)}). Maximum : ${maxMb} Mo.`, "error", 6000);
+                continue;
+            }
+            if (file.size === 0) {
+                toast(`« ${file.name} » est vide.`, "error");
+                continue;
+            }
+            const item = { file, name: file.name, kind, status: "uploading", credits: null, controller: new AbortController() };
+            if (kind === "image") item.preview = URL.createObjectURL(file);
+            tray.push(item);
+            renderChip(item);
+            upload(item);
+        }
+        updateCost();
+    }
+
+    async function upload(item) {
+        const form = new FormData();
+        form.append("file", item.file, item.name);
+        try {
+            const { data } = await api("/attachments", { method: "POST", form, signal: item.controller.signal });
+            Object.assign(item, data.attachment, { status: "ready" });
+        } catch (err) {
+            if (err.name === "AbortError") return;
+            item.status = "error";
+            item.error = err.message;
+            if (err.code === "session_expired") showLogin(err.message);
+        }
+        if (tray.includes(item)) {
+            renderChip(item);
+            updateCost();
+        }
+    }
+
+    function renderChip(item) {
+        const li = item.chip || el("li");
+        li.className = `attach-chip is-${item.status}`;
+        li.replaceChildren();
+        if (item.preview) {
+            const img = document.createElement("img");
+            img.src = item.preview;
+            img.alt = "";
+            li.appendChild(img);
+        } else {
+            li.appendChild(icon(item.kind === "image" ? "image" : "file"));
+        }
+        const info = el("span", "attach-info");
+        info.appendChild(el("span", "attach-name", item.name));
+        let meta;
+        if (item.status === "uploading") {
+            meta = "Envoi et vérification…";
+        } else if (item.status === "error") {
+            meta = item.error;
+        } else {
+            meta = plural(item.credits, "crédit");
+            if (item.pages) meta += ` · ${plural(item.pages, "page")}`;
+            if (item.truncated) meta += " · document long : seul le début sera lu";
+        }
+        info.appendChild(el("span", "attach-meta", meta));
+        li.appendChild(info);
+        const remove = iconButton("x", `Retirer ${item.name}`, "attach-remove");
+        remove.addEventListener("click", () => removeFromTray(item));
+        li.appendChild(remove);
+        item.chip = li;
+        if (!li.isConnected) els.attachTray.appendChild(li);
+        els.attachTray.hidden = tray.length === 0;
+    }
+
+    function removeFromTray(item, { keepPreview = false, forgetOnServer = true } = {}) {
+        const index = tray.indexOf(item);
+        if (index === -1) return;
+        tray.splice(index, 1);
+        item.controller.abort();
+        if (item.status === "ready" && forgetOnServer) {
+            api(`/attachments/${encodeURIComponent(item.id)}`, { method: "DELETE" }).catch(() => {});
+        }
+        if (item.preview && !keepPreview) URL.revokeObjectURL(item.preview);
+        if (item.chip) item.chip.remove();
+        els.attachTray.hidden = tray.length === 0;
+        updateCost();
+    }
+
+    function clearTray({ forgetOnServer = true } = {}) {
+        for (const item of [...tray]) removeFromTray(item, { forgetOnServer });
+    }
+
+    function messageCost() {
+        let cost = state.credits.message;
+        let pending = false;
+        for (const item of tray) {
+            if (item.status === "ready") cost += item.credits;
+            else if (item.status === "uploading") {
+                pending = true;
+                cost += item.kind === "image" ? state.credits.image : 1;
+            }
+        }
+        return { cost, pending };
+    }
+
+    function updateCost() {
+        const active = tray.filter((i) => i.status !== "error");
+        if (!active.length) {
+            els.costHint.hidden = true;
+            els.composerHint.hidden = false;
+        } else {
+            const { cost, pending } = messageCost();
+            const tooExpensive = state.remaining !== null && cost > state.remaining;
+            els.costHint.textContent = tooExpensive
+                ? `Ce message coûte ${plural(cost, "crédit")}, il t'en reste ${state.remaining}. Retire une pièce jointe.`
+                : `Coût de ce message : ${plural(cost, "crédit")}${pending ? " (estimation)" : ""}`;
+            els.costHint.classList.toggle("is-over", tooExpensive);
+            els.costHint.hidden = false;
+            els.composerHint.hidden = true;
+        }
+        updateCounter();
     }
 
     // =================================================================== envoi et réception
@@ -682,7 +830,11 @@
         els.counter.textContent = near ? `${len} / ${max}` : "";
         els.counter.classList.toggle("is-near", near && len <= max);
         els.counter.classList.toggle("is-over", len > max);
-        els.sendBtn.disabled = state.busy || len === 0 || len > max || state.remaining === 0;
+        const ready = tray.filter((i) => i.status === "ready").length;
+        const uploading = tray.some((i) => i.status === "uploading");
+        const { cost } = messageCost();
+        els.sendBtn.disabled = state.busy || (len === 0 && ready === 0) || len > max || uploading
+            || state.remaining === 0 || (state.remaining !== null && cost > state.remaining);
     }
 
     function autoResize() {
@@ -690,25 +842,41 @@
         els.input.style.height = Math.min(els.input.scrollHeight, 200) + "px";
     }
 
-    async function send(text, existingUserRow = null) {
+    async function send(text, retry = null) {
         if (state.busy) return;
         text = text.trim();
-        if (!text) return;
-        if (text.length > state.maxChars) {
-            toast(`Ton message fait ${text.length} caractères : la limite est de ${state.maxChars}.`, "error", 5000);
-            return;
-        }
-        if (state.remaining === 0) {
-            toast("Tu as utilisé tous tes messages. Demande à l'administrateur de t'en ajouter.", "error", 5000);
-            return;
-        }
-
-        if (!existingUserRow) {
-            addUserMessage(text);
+        let files, userRow;
+        if (retry) {
+            ({ files, row: userRow } = retry);
+        } else {
+            if (tray.some((i) => i.status === "uploading")) {
+                toast("Patiente une seconde : une pièce jointe est encore en cours d'envoi.");
+                return;
+            }
+            files = tray.filter((i) => i.status === "ready")
+                .map(({ id, name, kind, preview, credits }) => ({ id, name, kind, preview, credits }));
+            if (!text && !files.length) return;
+            if (text.length > state.maxChars) {
+                toast(`Ton message fait ${text.length} caractères : la limite est de ${state.maxChars}.`, "error", 5000);
+                return;
+            }
+            const cost = state.credits.message + files.reduce((sum, f) => sum + f.credits, 0);
+            if (state.remaining === 0) {
+                toast("Tu n'as plus de crédits. Demande à l'administrateur de t'en ajouter.", "error", 5000);
+                return;
+            }
+            if (state.remaining !== null && cost > state.remaining) {
+                toast(`Ce message coûte ${plural(cost, "crédit")} mais il ne t'en reste que ${state.remaining}. Retire une pièce jointe.`, "error", 6000);
+                return;
+            }
+            userRow = addUserMessage(text, files);
             els.input.value = "";
             autoResize();
+            // Les pièces jointes partent avec ce message : on vide le plateau (les aperçus restent affichés)
+            for (const item of [...tray]) removeFromTray(item, { keepPreview: true, forgetOnServer: item.status !== "ready" });
         }
-        const bot = new BotMessage(text);
+
+        const bot = new BotMessage();
         bot.setStatus("Envoi du message...");
         const controller = new AbortController();
         state.controller = controller;
@@ -716,15 +884,15 @@
 
         let phase = "sending";
         let finished = false;
-        const retry = () => {
+        const again = () => {
             bot.root.remove();
-            send(text, true);
+            send(text, { files, row: userRow });
         };
 
         const handle = (data) => {
             switch (data.type) {
             case "start":
-                bot.setStatus("Connexion à l'IA...");
+                bot.setStatus(files.length ? "Lecture des pièces jointes..." : "Connexion à l'IA...");
                 break;
             case "queue":
                 phase = "queue";
@@ -734,7 +902,7 @@
                 break;
             case "generating":
                 phase = "generating";
-                bot.setStatus("L'IA réfléchit...");
+                bot.setStatus(files.length ? "L'IA regarde tes pièces jointes..." : "L'IA réfléchit...");
                 break;
             case "token":
                 phase = "generating";
@@ -752,7 +920,7 @@
                 break;
             case "error":
                 finished = true;
-                bot.fail(new AppError(data.code || "ai_error", data.content, { retryable: data.retryable }), retry);
+                bot.fail(new AppError(data.code || "ai_error", data.content, { retryable: data.retryable }), again);
                 if (data.code === "ai_no_credit" || data.code === "ai_config") {
                     toast("Le problème vient de la configuration du chatbot, pas de ton message.", "info", 6000);
                 }
@@ -763,7 +931,8 @@
         };
 
         try {
-            const { res } = await api("/stream", { method: "POST", body: { message: text }, signal: controller.signal });
+            const body = { message: text, attachments: files.map((f) => f.id) };
+            const { res } = await api("/stream", { method: "POST", body, signal: controller.signal });
             // Lecture du flux avec un tampon : un événement coupé en deux par le réseau est recollé, pas perdu
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
@@ -789,7 +958,7 @@
                     bot.finish();
                     bot.notice("La connexion a été coupée avant la fin de la réponse.");
                 } else {
-                    bot.fail(new AppError("interrupted", "La connexion avec le serveur a été coupée avant la réponse. Réessaie."), retry);
+                    bot.fail(new AppError("interrupted", "La connexion avec le serveur a été coupée avant la réponse. Réessaie."), again);
                 }
                 refreshQuota();
             }
@@ -803,7 +972,7 @@
                     toast("Réponse arrêtée.");
                 } else {
                     bot.root.remove();
-                    toast("Envoi annulé : ton message n'a pas été décompté.");
+                    toast("Envoi annulé : tes crédits n'ont pas été décomptés.");
                 }
                 refreshQuota();
             } else {
@@ -812,9 +981,10 @@
                     bot.finish();
                     bot.notice("La connexion a été coupée avant la fin de la réponse.");
                 } else {
-                    bot.fail(appErr, retry);
+                    bot.fail(appErr, again);
                 }
                 if (appErr.code === "quota_exhausted") setQuota(0);
+                if (appErr.code === "not_enough_credits") refreshQuota();
             }
         } finally {
             state.controller = null;
@@ -823,36 +993,254 @@
         }
     }
 
+    // =================================================================== sélection de messages
+
+    const selection = { active: false, action: null, rows: new Set() };
+
+    function isSelectable(row) {
+        const info = rowInfo.get(row);
+        return Boolean(info && (info.role === "user" || info.bot.text));   // pas les simples erreurs
+    }
+
+    function selectableRows() {
+        return [...els.messages.children].filter(isSelectable);
+    }
+
+    // Sélection proposée par défaut : tout, sauf les questions restées sans réponse (erreur)
+    function defaultRows() {
+        return selectableRows().filter((row) => {
+            const next = row.nextElementSibling;
+            return !(rowInfo.get(row).role === "user" && next && !isSelectable(next));
+        });
+    }
+
+    function itemOf(row) {
+        const info = rowInfo.get(row);
+        if (info.role === "user") return { role: "user", text: info.text, attachments: info.attachments, notices: [] };
+        const bot = info.bot;
+        return { role: "assistant", text: bot.text, notices: bot.notices, failed: bot.failed, attachments: [] };
+    }
+
+    function selectedItems() {
+        return selectableRows().filter((row) => selection.rows.has(row)).map(itemOf);
+    }
+
+    const ACTION_BUTTONS = () => ({ copy: els.selCopyBtn, print: els.selPrintBtn, share: els.selShareBtn });
+
+    function startSelection(action, preselect = null) {
+        closeMenu();
+        if (state.busy) {
+            toast("Attends la fin de la réponse en cours.");
+            return;
+        }
+        const rows = selectableRows();
+        if (!rows.length) {
+            toast("Rien à sélectionner pour l'instant : pose d'abord une question.");
+            return;
+        }
+        if (selection.active) endSelection();
+        selection.active = true;
+        selection.action = action;
+        selection.rows = new Set(preselect || defaultRows());
+        document.body.classList.add("is-selecting");
+        for (const row of els.messages.children) {
+            if (!isSelectable(row)) {
+                row.classList.add("is-unselectable");
+                continue;
+            }
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.className = "msg-check";
+            box.setAttribute("aria-label", rowInfo.get(row).role === "user" ? "Sélectionner ce message" : "Sélectionner cette réponse");
+            box.addEventListener("change", () => toggleRow(row, box.checked));
+            row.prepend(box);
+        }
+        for (const [name, btn] of Object.entries(ACTION_BUTTONS())) {
+            btn.classList.toggle("primary", name === action);
+            btn.classList.toggle("secondary", name !== action);
+        }
+        els.composer.hidden = true;
+        els.composerMeta.hidden = true;
+        els.selectionBar.hidden = false;
+        updateSelection();
+        const first = [...selection.rows][0];
+        if (first) first.scrollIntoView({ block: "nearest" });
+        ACTION_BUTTONS()[action].focus();
+    }
+
+    function toggleRow(row, on) {
+        if (on) selection.rows.add(row);
+        else selection.rows.delete(row);
+        updateSelection();
+    }
+
+    function updateSelection() {
+        const rows = selectableRows();
+        let count = 0;
+        for (const row of rows) {
+            const on = selection.rows.has(row);
+            if (on) count += 1;
+            row.classList.toggle("is-selected", on);
+            const box = row.querySelector(":scope > .msg-check");
+            if (box) box.checked = on;
+        }
+        els.selectionCount.textContent = count
+            ? `${plural(count, "message")} sélectionné${count > 1 ? "s" : ""}`
+            : "Aucun message sélectionné";
+        els.selectAllBtn.textContent = count === rows.length ? "Tout désélectionner" : "Tout sélectionner";
+        for (const btn of Object.values(ACTION_BUTTONS())) btn.disabled = count === 0;
+    }
+
+    function endSelection() {
+        if (!selection.active) return;
+        selection.active = false;
+        selection.rows.clear();
+        document.body.classList.remove("is-selecting");
+        els.messages.querySelectorAll(".msg-check").forEach((box) => box.remove());
+        els.messages.querySelectorAll(".is-selected, .is-unselectable").forEach((row) => row.classList.remove("is-selected", "is-unselectable"));
+        els.selectionBar.hidden = true;
+        els.composer.hidden = false;
+        els.composerMeta.hidden = false;
+    }
+
+    els.selectAllBtn.addEventListener("click", () => {
+        const rows = selectableRows();
+        selection.rows = selection.rows.size === rows.length ? new Set() : new Set(rows);
+        updateSelection();
+    });
+    els.selCancelBtn.addEventListener("click", () => {
+        endSelection();
+        els.input.focus();
+    });
+    els.selCopyBtn.addEventListener("click", async () => {
+        const items = selectedItems();
+        const ok = await copyText(conversationText(items));
+        toast(ok ? `${plural(items.length, "message")} copié${items.length > 1 ? "s" : ""} !` : "Impossible de copier automatiquement.", ok ? "ok" : "error");
+        if (ok) endSelection();
+    });
+    els.selPrintBtn.addEventListener("click", () => {
+        const items = selectedItems();
+        printItems(items, printSubtitle(items));
+        endSelection();
+    });
+    els.selShareBtn.addEventListener("click", () => openShare(selectedItems()));
+
+    // En mode sélection, un clic n'importe où sur un message le coche ou le décoche
+    els.messages.addEventListener("click", (e) => {
+        if (!selection.active) return;
+        const row = e.target.closest(".msg");
+        if (!row || !isSelectable(row) || e.target.closest("a, button, input")) return;
+        e.preventDefault();
+        toggleRow(row, !selection.rows.has(row));
+    });
+
+    // =================================================================== texte (copie, partage)
+
+    const longDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
+
+    function conversationText(items, { markdown = false } = {}) {
+        const blocks = [];
+        for (const it of items) {
+            const who = it.role === "user" ? "Toi" : "Chatbot Pro";
+            const lines = [markdown ? `**${who} :**` : `${who} :`];
+            if (it.attachments.length) lines.push(`(Pièces jointes : ${it.attachments.map((a) => a.name).join(", ")})`);
+            if (it.text) lines.push(it.text);
+            for (const n of it.notices) lines.push(`(${n})`);
+            blocks.push(lines.join("\n"));
+        }
+        return blocks.join(markdown ? "\n\n---\n\n" : "\n\n");
+    }
+
+    // =================================================================== partage
+
+    let shareItems = [];
+
+    function openShare(items) {
+        shareItems = items;
+        const attachments = items.some((it) => it.attachments.length);
+        els.shareSummary.textContent = `${plural(items.length, "message")} · le texte seulement`
+            + (attachments ? " (les pièces jointes ne sont pas incluses)." : ".");
+        els.shareNativeBtn.hidden = typeof navigator.share !== "function";
+        if (typeof els.shareDialog.showModal === "function") els.shareDialog.showModal();
+        else els.shareDialog.setAttribute("open", "");
+        (els.shareNativeBtn.hidden ? els.shareCopyBtn : els.shareNativeBtn).focus();
+    }
+
+    function closeShare(done = false) {
+        if (els.shareDialog.open) els.shareDialog.close();
+        if (done) endSelection();
+    }
+
+    const shareTitle = "Conversation avec Chatbot Pro";
+
+    els.shareNativeBtn.addEventListener("click", async () => {
+        try {
+            await navigator.share({ title: shareTitle, text: conversationText(shareItems) });
+            closeShare(true);
+        } catch (err) {
+            if (err.name !== "AbortError") toast("Le partage n'a pas fonctionné. Essaie « Copier le texte ».", "error");
+        }
+    });
+    els.shareCopyBtn.addEventListener("click", async () => {
+        const ok = await copyText(conversationText(shareItems));
+        toast(ok ? "Texte copié : colle-le où tu veux !" : "Impossible de copier automatiquement.", ok ? "ok" : "error");
+        if (ok) closeShare(true);
+    });
+    els.shareDownloadBtn.addEventListener("click", () => {
+        const now = new Date();
+        const content = `# ${shareTitle}\n\n_${longDate.format(now)}_\n\n${conversationText(shareItems, { markdown: true })}\n`;
+        const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+        const link = el("a");
+        link.href = url;
+        link.download = `chatbot-conversation-${now.toISOString().slice(0, 10)}.md`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        toast("Fichier téléchargé.", "ok");
+        closeShare(true);
+    });
+    els.shareMailBtn.addEventListener("click", () => {
+        let body = conversationText(shareItems);
+        if (body.length > 1800) {   // les liens « mailto » trop longs sont coupés par certaines messageries
+            body = body.slice(0, 1800) + "\n\n[…] Texte raccourci : utilise « Télécharger » pour tout avoir.";
+        }
+        window.location.href = `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(body)}`;
+        closeShare(true);
+    });
+    els.shareCloseBtn.addEventListener("click", () => closeShare());
+    els.shareDialog.addEventListener("click", (e) => {
+        if (e.target === els.shareDialog) closeShare();   // clic à côté de la fenêtre
+    });
+
     // =================================================================== impression
 
     // Une mise en page dédiée est construite dans #printArea (voir @media print dans style.css) :
     // en-tête, questions encadrées, code et tableaux lisibles sur papier, numéros de page.
     const printState = { active: false, title: "" };
-    const longDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
 
-    function conversationBots() {
-        return [...els.messages.children]
-            .map((row) => botRows.get(row))
-            .filter((bot) => bot && (bot.text || !bot.failed));   // on n'imprime pas les simples erreurs
+    function printSubtitle(items) {
+        if (items.length >= defaultRows().length) return "Conversation";
+        return items.length <= 2 ? "Question et réponse" : "Extrait de conversation";
     }
 
-    function printableAnswer(bot) {
+    function printableAnswer(item) {
         const box = el("div", "print-answer");
-        if (bot.text) {
-            box.innerHTML = renderMarkdown(bot.text);   // nettoyé par DOMPurify
+        if (item.text) {
+            box.innerHTML = renderMarkdown(item.text);   // nettoyé par DOMPurify
             enhance(box);
             box.querySelectorAll("a[href^='http']").forEach((a) => {
                 // Sur papier on ne peut pas cliquer : on écrit l'adresse à côté du texte du lien
                 if (a.textContent.trim().replace(/\/$/, "") !== a.href.replace(/\/$/, "")) a.classList.add("print-url");
             });
         }
-        for (const text of bot.notices) box.appendChild(el("p", "print-note", text));
-        if (bot.failed) box.appendChild(el("p", "print-note", "Réponse incomplète : elle a été interrompue par une erreur."));
-        else if (!bot.text) box.appendChild(el("p", "print-note", "Réponse en cours d'écriture au moment de l'impression."));
+        for (const text of item.notices) box.appendChild(el("p", "print-note", text));
+        if (item.failed) box.appendChild(el("p", "print-note", "Réponse incomplète : elle a été interrompue par une erreur."));
+        else if (!item.text) box.appendChild(el("p", "print-note", "Réponse en cours d'écriture au moment de l'impression."));
         return box;
     }
 
-    function buildPrintout(bots, subtitle) {
+    function buildPrintout(items, subtitle) {
         const now = new Date();
         const header = el("header", "print-header");
         const logo = document.createElement("img");
@@ -865,22 +1253,48 @@
         if (state.username) meta.append(el("span", "", `Compte : ${state.username}`));
         header.append(logo, brand, meta);
 
-        const sections = bots.map((bot, i) => {
-            const section = el("section", "print-exchange");
-            const question = el("div", "print-question");
-            const label = bots.length > 1 ? `Question ${i + 1}` : "Question";
-            question.append(el("p", "print-label", label), el("p", "", bot.question));
-            section.append(question, el("p", "print-label", "Réponse de l'IA"), printableAnswer(bot));
-            return section;
-        });
+        // Chaque question ouvre une section ; la réponse qui suit s'y range
+        const questions = items.filter((it) => it.role === "user").length;
+        const sections = [];
+        let current = null;
+        let number = 0;
+        const unanswered = () => {
+            if (current && !current.answered && current.querySelector(".print-question")) {
+                current.append(el("p", "print-note", "Pas de réponse à cette question (erreur ou réponse non sélectionnée)."));
+            }
+        };
+        for (const it of items) {
+            if (it.role === "user") {
+                unanswered();
+                number += 1;
+                current = el("section", "print-exchange");
+                const question = el("div", "print-question");
+                question.append(el("p", "print-label", questions > 1 ? `Question ${number}` : "Question"));
+                if (it.attachments.length) {
+                    question.append(el("p", "print-attachments", `📎 ${it.attachments.map((a) => a.name).join(", ")}`));
+                }
+                if (it.text) question.append(el("p", "", it.text));
+                current.append(question);
+                current.answered = false;
+                sections.push(current);
+            } else {
+                if (!current || current.answered) {
+                    current = el("section", "print-exchange");
+                    sections.push(current);
+                }
+                current.append(el("p", "print-label", "Réponse de l'IA"), printableAnswer(it));
+                current.answered = true;
+            }
+        }
+        unanswered();
         const footer = el("footer", "print-footer",
             "Réponses générées par une IA : elles peuvent contenir des erreurs. Vérifie les informations importantes.");
         els.printArea.replaceChildren(header, ...sections, footer);
         return now;
     }
 
-    function startPrint(bots, subtitle) {
-        const now = buildPrintout(bots, subtitle);
+    function startPrint(items, subtitle) {
+        const now = buildPrintout(items, subtitle);
         printState.active = true;
         printState.title = document.title;
         // Le titre de la page devient le nom de fichier proposé pour « Enregistrer en PDF »
@@ -897,22 +1311,18 @@
         els.printArea.replaceChildren();
     }
 
-    function printExchanges(bots, subtitle) {
-        closeMenu();
-        if (!bots.length) {
-            toast("Rien à imprimer pour l'instant : pose d'abord une question.");
-            return;
-        }
+    function printItems(items, subtitle) {
+        if (!items.length) return;
         endPrint();
-        startPrint(bots, subtitle);
+        startPrint(items, subtitle);
         window.print();
     }
 
-    // Ctrl+P ou menu du navigateur : on imprime toute la conversation avec la même mise en page
+    // Ctrl+P ou menu du navigateur : la sélection en cours, sinon toute la conversation
     window.addEventListener("beforeprint", () => {
         if (printState.active || els.app.hidden) return;
-        const bots = conversationBots();
-        if (bots.length) startPrint(bots, "Conversation");
+        const items = selection.active && selection.rows.size ? selectedItems() : defaultRows().map(itemOf);
+        if (items.length) startPrint(items, printSubtitle(items));
     });
     window.addEventListener("afterprint", endPrint);
 
@@ -933,7 +1343,9 @@
     els.loginPassword.addEventListener("keyup", caps);
 
     els.logoutBtn.addEventListener("click", logout);
-    els.printConvBtn.addEventListener("click", () => printExchanges(conversationBots(), "Conversation"));
+    els.menuCopyBtn.addEventListener("click", () => startSelection("copy"));
+    els.menuPrintBtn.addEventListener("click", () => startSelection("print"));
+    els.menuShareBtn.addEventListener("click", () => startSelection("share"));
     els.newChatBtn.addEventListener("click", () => newConversation(true));
 
     els.composer.addEventListener("submit", (e) => {
@@ -953,10 +1365,51 @@
     els.stopBtn.addEventListener("click", abortCurrent);
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
+            if (els.shareDialog.open) return;   // la fenêtre de partage gère Échap elle-même
+            if (selection.active) endSelection();
             if (state.busy) abortCurrent();
             closeMenu();
         }
     });
+
+    // Pièces jointes : bouton trombone, glisser-déposer, coller une capture d'écran
+    els.attachBtn.addEventListener("click", () => els.fileInput.click());
+    els.fileInput.addEventListener("change", () => {
+        addFiles([...els.fileInput.files]);
+        els.fileInput.value = "";
+    });
+    els.input.addEventListener("paste", (e) => {
+        const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+        if (!files.length || !state.attach.enabled) return;
+        e.preventDefault();
+        const stamp = new Date().toTimeString().slice(0, 8).replaceAll(":", "-");
+        addFiles(files.map((f, i) => (f.name && f.name !== "image.png")
+            ? f
+            : new File([f], `capture-${stamp}${i ? "-" + i : ""}.png`, { type: f.type || "image/png" })));
+    });
+    const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+    let dragDepth = 0;
+    els.app.addEventListener("dragenter", (e) => {
+        if (!hasFiles(e) || !state.attach.enabled) return;
+        e.preventDefault();
+        dragDepth += 1;
+        els.dropOverlay.hidden = false;
+    });
+    els.app.addEventListener("dragleave", (e) => {
+        if (!hasFiles(e)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) els.dropOverlay.hidden = true;
+    });
+    els.app.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        els.dropOverlay.hidden = true;
+        addFiles([...e.dataTransfer.files]);
+    });
+    // Un fichier lâché à côté ne doit pas remplacer la page par le fichier
+    window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener("drop", (e) => { if (hasFiles(e)) e.preventDefault(); });
 
     els.welcome.addEventListener("click", (e) => {
         const suggestion = e.target.closest(".suggestion");
@@ -965,12 +1418,20 @@
 
     els.messages.addEventListener("click", async (e) => {
         const copyBtn = e.target.closest(".copy-code");
-        if (!copyBtn) return;
+        if (!copyBtn || selection.active) return;
         const code = copyBtn.closest(".codeblock").querySelector("code");
         const ok = await copyText(code.textContent);
         copyBtn.lastChild.textContent = ok ? "Copié !" : "Échec";
         setTimeout(() => { copyBtn.lastChild.textContent = "Copier"; }, 1500);
     });
+
+    // Le bouton « aller en bas » suit la hauteur de la zone de saisie (pièces jointes, sélection...)
+    if ("ResizeObserver" in window) {
+        const area = document.querySelector(".composer-area");
+        new ResizeObserver(() => {
+            document.documentElement.style.setProperty("--composer-h", `${area.offsetHeight}px`);
+        }).observe(area);
+    }
 
     const updateOnline = () => { els.offlineBanner.hidden = navigator.onLine !== false; };
     window.addEventListener("offline", updateOnline);
@@ -982,8 +1443,12 @@
     // =================================================================== lancement
 
     (async () => {
+        // Arrivée depuis la page d'attente : on nettoie l'adresse
+        if (new URL(location.href).searchParams.has("direct")) history.replaceState(null, "", "/");
         updateOnline();
-        await waitForBackend();
+        await window.ChatbotWait.untilReady({ showAfter: 500 });
+        // Page d'attente pour les prochains réveils du serveur (voir templates/sw.js)
+        if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
         try {
             const { data } = await api("/me");
             applySettings(data);

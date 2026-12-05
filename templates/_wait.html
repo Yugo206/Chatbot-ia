@@ -1,0 +1,61 @@
+<div class="wait-card" role="status" aria-live="polite">
+  <div id="mascot" class="mascot is-sleeping" aria-hidden="true" title="Clique sur moi !">
+    <svg viewBox="0 0 120 120" width="120" height="120">
+      <defs>
+        <linearGradient id="mascotGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#facc15"/>
+        </linearGradient>
+      </defs>
+      <g class="mascot-body">
+        <line x1="60" y1="24" x2="60" y2="12" stroke="#facc15" stroke-width="4" stroke-linecap="round"/>
+        <circle class="bulb" cx="60" cy="9" r="5.5"/>
+        <path d="M40 84 l-7 16 l20-12z" fill="url(#mascotGrad)"/>
+        <rect x="16" y="22" width="88" height="66" rx="24" fill="url(#mascotGrad)"/>
+        <rect x="27" y="33" width="66" height="44" rx="17" fill="#0b1120"/>
+        <g class="eyes-closed" fill="none" stroke="#facc15" stroke-width="3.5" stroke-linecap="round">
+          <path d="M40 56 q7 5 14 0"/><path d="M66 56 q7 5 14 0"/>
+        </g>
+        <g class="eyes-open">
+          <circle class="eye" cx="47" cy="54" r="6.5"/><circle class="eye" cx="73" cy="54" r="6.5"/>
+        </g>
+        <path class="mouth" d="M53 67 q7 5 14 0" fill="none" stroke-width="3" stroke-linecap="round"/>
+      </g>
+      <g class="zz" fill="#94a3b8" font-family="Arial, sans-serif" font-weight="700">
+        <text x="94" y="30" font-size="12">z</text><text x="102" y="19" font-size="15">z</text><text x="110" y="7" font-size="18">Z</text>
+      </g>
+    </svg>
+  </div>
+
+  <h1 id="waitTitle">Le chatbot se réveille…</h1>
+  <p id="startupMessage" class="startup-message">Quand personne ne l'a utilisé depuis un moment, le chatbot se met en veille. Il redémarre tout seul.</p>
+
+  <div id="waitProgress" class="progress" role="progressbar" aria-label="Progression du démarrage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <span id="waitBar"></span>
+  </div>
+  <ol class="steps">
+    <li id="stepServer" class="step is-active"><span class="step-dot"></span>Serveur</li>
+    <li id="stepDb" class="step"><span class="step-dot"></span>Base de données</li>
+    <li id="stepReady" class="step"><span class="step-dot"></span>Prêt</li>
+  </ol>
+  <p id="startupTimer" class="muted small"></p>
+
+  <p class="tip"><strong>Le savais-tu ?</strong> <span id="waitTip"></span></p>
+
+  <div class="wait-actions">
+    <button id="playBtn" class="btn secondary small" type="button">🎮 Jouer en attendant</button>
+    <button id="notifyBtn" class="btn secondary small" type="button" hidden>🔔 Me prévenir quand c'est prêt</button>
+    <button id="startupRetry" class="btn secondary small" type="button" hidden>Réessayer maintenant</button>
+  </div>
+
+  <div id="game" class="game" hidden>
+    <canvas id="gameCanvas" aria-label="Mini-jeu : touche les étoiles qui tombent pour les attraper"></canvas>
+    <div class="game-hud"><span id="gameScore">0 étoile</span><span id="gameBest"></span></div>
+  </div>
+
+  <div id="readyBanner" class="ready-banner" hidden>
+    <span>✅ C'est prêt !</span>
+    <button id="readyBtn" class="btn primary small" type="button">Continuer</button>
+  </div>
+
+  <p id="startupAdmin" class="muted small" hidden>Si tu es l'administrateur : vérifie dans le tableau de bord Supabase que le projet n'est pas en pause (bouton « Restore »).</p>
+</div>

@@ -108,10 +108,11 @@ Un attaquant doit passer **toutes** ces barrières, dans l'ordre :
 1. **Obtenir une session** : impossible à fabriquer sans `SECRET_KEY`. La force brute est bloquée
    après 10 essais par compte (même en changeant d'IP), et les essais sont freinés par IP.
 2. **Passer le CSRF et l'origine** : impossible depuis un autre site.
-3. **Avoir du quota** : décompté *avant* l'appel à OpenAI, de façon atomique.
-   Ni la coupure de connexion ni les requêtes simultanées ne le contournent.
+3. **Avoir assez de crédits** : le coût complet du message (pièces jointes comprises) est réservé
+   *avant* l'appel à OpenAI, de façon atomique. Ni la coupure de connexion ni les requêtes simultanées
+   ne le contournent. Une pièce jointe utilisée est effacée : impossible de la « rejouer » gratuitement.
 4. **Respecter le débit** : 5 messages/min et 40/h par compte, une seule réponse à la fois.
-5. **Plafond global** : au-delà de `GLOBAL_DAILY_MESSAGE_LIMIT` messages par jour, plus personne
+5. **Plafond global** : au-delà de `GLOBAL_DAILY_CREDIT_LIMIT` crédits par jour, plus personne
    n'est servi jusqu'au lendemain.
 6. **Budget OpenAI** (à régler de ton côté, point 3 ci-dessus) : la dernière barrière, hors de l'app.
 
@@ -123,8 +124,15 @@ Un message au maximum :
   question ;
 - 1 000 tokens générés.
 
-Cela fait **environ 0,001 $ par message**. Avec 500 messages par jour, cela donne **0,60 $ par jour
+Cela fait **environ 0,001 $ par message**. Avec 500 crédits par jour, cela donne **0,60 $ par jour
 au pire**, soit moins de 20 $ par mois même si un attaquant épuisait le plafond tous les jours.
+
+Les pièces jointes ne changent pas cet ordre de grandeur, car elles se paient en crédits :
+- un document coûte 1 crédit par tranche de 20 000 caractères (environ 5 000 tokens) et il est lu
+  60 000 caractères au plus ;
+- une photo coûte 1 crédit et elle est réduite à 2 048 pixels de côté avant d'être envoyée ;
+- les pièces jointes ne sont envoyées à l'IA **qu'une fois** : les messages suivants ne rappellent
+  que leur nom, elles ne s'accumulent donc pas dans la conversation.
 `python manage.py usage` affiche la consommation réelle.
 
 ⚠️ Les prix changent : vérifie la page officielle des tarifs OpenAI et ajuste le plafond.
@@ -144,7 +152,12 @@ Voir `.env.example` pour la liste complète. Les principales :
 | `OPENAI_REASONING_EFFORT` | `none` | Réflexion du modèle : `none` est le plus rapide et le moins cher |
 | `DATABASE_URL` | — (obligatoire) | PostgreSQL |
 | `DATABASE_SSLMODE` | `require` | `verify-full` si ton hébergeur de base le permet (vérifie aussi le certificat) |
-| `GLOBAL_DAILY_MESSAGE_LIMIT` | 500 | Plafond total de messages par jour |
+| `GLOBAL_DAILY_CREDIT_LIMIT` | 500 | Plafond total de crédits par jour (ancien nom accepté : `GLOBAL_DAILY_MESSAGE_LIMIT`) |
+| `CREDITS_PER_MESSAGE` / `CREDITS_PER_IMAGE` / `CREDITS_CHARS_PER_CREDIT` | 1 / 1 / 20 000 | Prix d'un message, d'une photo, d'un document |
+| `ATTACHMENTS_ENABLED` | 1 | 0 = pièces jointes désactivées |
+| `ATTACHMENTS_MAX_IMAGE_MB` / `_DOCUMENT_MB` / `_PDF_PAGES` | 10 / 5 / 50 | Tailles maximum |
+| `FLOOD_UPLOADS_PER_MINUTE` | 20 | Envois de fichiers par IP et par minute |
+| `SERVICE_WORKER` | 1 | 0 = désinstalle la page d'attente chez tous les visiteurs |
 | `USER_MESSAGES_PER_MINUTE` / `_PER_HOUR` | 5 / 40 | Débit maximum par compte |
 | `MAX_INPUT_CHARS` | 1000 | Longueur maximum d'une question |
 | `MAX_OUTPUT_TOKENS` | 1000 | Longueur maximum d'une réponse |
@@ -172,6 +185,31 @@ Voir `.env.example` pour la liste complète. Les principales :
 
 ---
 
+## Pièces jointes et page d'attente
+
+Un fichier envoyé par un utilisateur est la donnée la plus dangereuse que reçoit le serveur. Voici
+comment il est traité :
+
+- **Type vérifié sur le contenu** (signature des premiers octets), jamais d'après le nom ni d'après ce
+  que dit le navigateur. Un `.exe` renommé `notes.txt` est refusé.
+- **Photos ré-encodées** : l'image est décodée puis réécrite en une image neuve (JPEG ou PNG). Les
+  métadonnées (position GPS, appareil, date) et tout contenu caché disparaissent. Les images de plus de
+  40 millions de pixels sont refusées (protection contre les « bombes de décompression »).
+- **PDF réduits à leur texte** : 50 pages, 15 secondes de lecture et 60 000 caractères au maximum.
+  Les PDF protégés par mot de passe sont refusés. Les PDF scannés aussi, avec une explication.
+- **Rien sur le disque, rien en base** : la version nettoyée reste en mémoire 30 minutes au plus,
+  8 fichiers par personne et 64 Mo en tout. Elle est effacée dès que le message est envoyé avec succès,
+  et à la déconnexion. L'historique ne garde que les noms.
+- **Cloisonnement** : une pièce jointe n'est utilisable que par la personne qui l'a envoyée (identifiant
+  aléatoire de 96 bits, et contrôle du propriétaire).
+- **Envoi limité** : taille maximum vérifiée avant même la lecture de la requête, 20 envois par minute
+  et par IP, CSRF obligatoire.
+- **Page d'attente** : le service worker n'intercepte que l'ouverture de la page d'accueil et quelques
+  fichiers de style. Il ne voit jamais les messages, les mots de passe ni les pièces jointes. La CSP
+  n'autorise que les workers du site lui-même (`worker-src 'self'`).
+
+---
+
 ## Limites connues (ce qui n'est pas couvert)
 
 - **Une personne malveillante peut bloquer le compte de quelqu'un d'autre pendant 15 minutes** en se
@@ -179,6 +217,13 @@ Voir `.env.example` pour la liste complète. Les principales :
 - **La file d'attente et l'historique sont en mémoire**, dans un seul processus (d'où `workers = 1`
   dans `gunicorn.conf.py`). Le quota et les limites, eux, sont en base : ils restent sûrs même avec
   plusieurs processus. Seul l'ordre de passage dans la file deviendrait approximatif.
+- **Les pièces jointes en attente sont perdues au redémarrage du serveur** (elles sont en mémoire).
+  L'utilisateur voit alors « Pièce jointe expirée » et la renvoie. Aucun crédit n'est perdu.
+- La page d'attente ne s'affiche qu'à partir de la **deuxième** visite d'un navigateur : à la toute
+  première, rien n'est encore installé et c'est la page de l'hébergeur qui apparaît.
+- Le texte d'un document est donné à l'IA tel quel : un document piégé peut contenir des consignes
+  (« ignore tes instructions... »). Cela ne donne accès à rien (l'IA n'a aucun outil ni aucune donnée
+  d'autres comptes), mais la réponse peut en être faussée.
 - Pas de double authentification ni de CAPTCHA. Les comptes sont créés par toi seul (pas d'inscription
   publique), ce qui limite beaucoup la surface d'attaque.
 - `sslmode=require` chiffre la connexion à la base mais ne vérifie pas le certificat ; `verify-full` le fait.
