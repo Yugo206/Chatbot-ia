@@ -63,9 +63,9 @@ def test_mot_de_passe_en_clair_migre_au_login(browser):
 def test_mauvais_mot_de_passe(browser):
     r = browser().login("alice", "faux")
     assert r.status_code == 401
-    assert r.get_json()["error"] == "Identifiants invalides."
+    assert r.get_json()["code"] == "invalid_credentials"
     # même message pour un compte qui n'existe pas (pas d'énumération des comptes)
-    assert browser().login("inconnu", "faux").get_json()["error"] == "Identifiants invalides."
+    assert browser().login("inconnu", "faux").get_json() == r.get_json()
 
 
 def test_session_regeneree_au_login(browser):
@@ -200,11 +200,11 @@ def test_fermer_la_page_pendant_la_reponse_ne_rend_pas_le_message_gratuit(browse
 
 
 def test_erreur_openai_avant_le_premier_mot_rembourse(browser, fake_openai):
-    fake_openai.fail_on_create = True
+    fake_openai.fail_on_create = "panne"
     b = browser()
     b.login("alice")
     body = b.ask().get_data(as_text=True)
-    assert "détail secret" not in body             # pas de fuite d'erreur interne
+    assert "server had an error" not in body       # pas de fuite d'erreur interne
     assert events(body)[-1]["type"] == "error"
     assert remaining("alice") == 5
 
@@ -214,7 +214,7 @@ def test_erreur_openai_apres_des_mots_ne_rembourse_pas(browser, fake_openai):
     b = browser()
     b.login("alice")
     body = b.ask().get_data(as_text=True)
-    assert "détail secret" not in body
+    assert "Connection reset" not in body
     assert remaining("alice") == 4
 
 
@@ -240,7 +240,7 @@ def test_plafond_global_quotidien(browser, monkeypatch):
         assert r.status_code == 200
         r.get_data()
     r = a.ask()
-    assert r.status_code == 503 and "limite du jour" in r.get_json()["error"]
+    assert r.status_code == 503 and r.get_json()["code"] == "daily_limit"
     assert remaining("alice") == 4
 
 
@@ -248,7 +248,7 @@ def test_message_trop_long_refuse_explicitement(browser):
     b = browser()
     b.login("alice")
     r = b.ask("x" * (server.MAX_INPUT_CHARS + 1))
-    assert r.status_code == 413 and "trop long" in r.get_json()["error"]
+    assert r.status_code == 413 and r.get_json()["code"] == "message_too_long"
     assert remaining("alice") == 5
 
 
@@ -258,6 +258,8 @@ def test_entrees_invalides(browser, payload):
     b.login("alice")
     r = b.client.post("/stream", json=payload, headers={"X-CSRF-Token": b.csrf})
     assert r.status_code == 400
+    assert r.get_json()["code"] in ("bad_request", "message_empty")
+    assert remaining("alice") == 5
 
 
 def test_corps_trop_gros(browser):
@@ -320,7 +322,7 @@ def test_deuxieme_message_pendant_une_reponse_refuse_clairement(browser, fake_op
     it = iter(r1.response)
     next(it), next(it)
     r2 = b.ask()
-    assert r2.status_code == 409 and "déjà en cours" in r2.get_json()["error"]
+    assert r2.status_code == 409 and r2.get_json()["code"] == "busy_reply"
     for _ in it:
         pass
     r1.close()

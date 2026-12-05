@@ -1,11 +1,13 @@
 """Chatbot IA : serveur Flask.
 
-Voir SECURITE.md pour le détail des protections et README.md pour l'installation.
+Voir SECURITE.md pour les protections, README.md pour l'installation et
+DEPLOIEMENT.md pour la mise en ligne.
 """
 import hmac
 import ipaddress
 import json
 import logging
+import mimetypes
 import os
 import secrets
 import threading
@@ -14,18 +16,20 @@ from datetime import timedelta
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, render_template, request, session, stream_with_context
-from openai import OpenAI
-from werkzeug.exceptions import HTTPException
-from werkzeug.middleware.proxy_fix import ProxyFix
 
-import db
-from limits import ConversationStore, FairQueue, FixedWindowLimiter, QueueFull
+load_dotenv()  # avant les imports locaux : ai.py lit sa configuration au chargement
 
-load_dotenv()
+from flask import Flask, Response, jsonify, render_template, request, session, stream_with_context  # noqa: E402
+from werkzeug.exceptions import HTTPException  # noqa: E402
+from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
+
+import ai  # noqa: E402
+import db  # noqa: E402
+from limits import ConversationStore, FairQueue, FixedWindowLimiter, QueueFull  # noqa: E402
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("chatbot")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 # ======================================================================= CONFIG
@@ -50,10 +54,6 @@ def _env_bool(name, default):
     return raw.strip().lower() in ("1", "true", "yes", "oui", "on")
 
 
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
-if not OPENAI_API_KEY:
-    raise ValueError("OPENAI_API_KEY manquant. Ajoute ta clé API dans les variables d'environnement.")
-
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 if len(SECRET_KEY) < 32 or SECRET_KEY == "dev-secret-key":
     raise ValueError(
@@ -62,18 +62,17 @@ if len(SECRET_KEY) < 32 or SECRET_KEY == "dev-secret-key":
     )
 
 if not os.environ.get("DATABASE_URL"):
-    raise ValueError("DATABASE_URL manquant. Configure la base PostgreSQL.")
+    raise ValueError("DATABASE_URL manquant. Configure la base PostgreSQL (Supabase).")
 
-MODEL_NAME = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-SYSTEM_PROMPT = (
+SYSTEM_PROMPT = os.environ.get("SYSTEM_PROMPT") or (
     "Tu es un assistant utile, clair et fiable. Tu réponds simplement et de façon pédagogique. "
     "Donne des explications faciles à comprendre avec des exemples si utile. Si tu n’es pas sûr "
     "d’une information, dis-le honnêtement. Évite les réponses inutilement longues. À la fin, tu "
-    "peux proposer brièvement une aide complémentaire pertinente."
+    "peux proposer brièvement une aide complémentaire pertinente. Réponds en Markdown."
 )
 
-MAX_INPUT_CHARS = _env_int("MAX_INPUT_CHARS", 450, 1, 4000)
-MAX_OUTPUT_TOKENS = _env_int("MAX_OUTPUT_TOKENS", 1000, 16, 4000)
+MAX_INPUT_CHARS = _env_int("MAX_INPUT_CHARS", 1000, 1, 8000)
+MAX_OUTPUT_TOKENS = _env_int("MAX_OUTPUT_TOKENS", 1000, 16, 8000)
 MAX_CONTEXT_MESSAGES = _env_int("MAX_CONTEXT_MESSAGES", 10, 0, 50)
 OPENAI_TIMEOUT_SECONDS = _env_int("OPENAI_TIMEOUT_SECONDS", 60, 5, 300)
 
@@ -101,8 +100,6 @@ TRUST_PROXY_HOPS = _env_int("TRUST_PROXY_HOPS", 0, 0, 5)
 SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", True)
 SESSION_LIFETIME_HOURS = _env_int("SESSION_LIFETIME_HOURS", 24, 1, 24 * 30)
 ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
-
-client = OpenAI(api_key=OPENAI_API_KEY, timeout=OPENAI_TIMEOUT_SECONDS, max_retries=1)
 
 
 # ======================================================================= APP
@@ -157,9 +154,15 @@ def ip_identifies_a_client(ip):
         return False
 
 
-def api_error(status, message):
-    response = jsonify({"error": message})
+def api_error(status, code, message, retry_after=None):
+    """Réponse d'erreur : toujours un message compréhensible + un code pour l'interface."""
+    payload = {"error": message, "code": code}
+    if retry_after:
+        payload["retry_after"] = int(retry_after)
+    response = jsonify(payload)
     response.status_code = status
+    if retry_after:
+        response.headers["Retry-After"] = str(int(retry_after))
     return response
 
 
@@ -179,12 +182,19 @@ def _origin_allowed(origin):
     return urlparse(origin).netloc.lower() == request.host.lower()
 
 
+def error_reference():
+    """Petit code à communiquer à l'administrateur pour retrouver l'erreur dans les journaux."""
+    return secrets.token_hex(3).upper()
+
+
 # ======================================================================= GARDES GLOBALES
 
 @app.before_request
 def guard():
+    if request.endpoint in ("healthz", "static", "favicon"):
+        return None
     if not flood_limiter.hit(client_ip()):
-        return api_error(429, "Trop de requêtes. Ralentis un peu.")
+        return api_error(429, "too_many_requests", "Trop de requêtes d'un coup. Patiente une minute.", retry_after=60)
 
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
@@ -195,17 +205,17 @@ def guard():
     if origin:
         if not _origin_allowed(origin):
             log.warning("Origine refusée %s sur %s depuis %s", origin, request.path, client_ip())
-            return api_error(403, "Origine non autorisée.")
+            return api_error(403, "forbidden_origin", "Cette action doit être faite depuis le site du chatbot.")
     elif referer:
         parsed = urlparse(referer)
         if not _origin_allowed(f"{parsed.scheme}://{parsed.netloc}"):
-            return api_error(403, "Origine non autorisée.")
+            return api_error(403, "forbidden_origin", "Cette action doit être faite depuis le site du chatbot.")
 
     # 2) Jeton CSRF obligatoire sur TOUTES les requêtes qui modifient quelque chose (login compris)
     expected = session.get("csrf")
     provided = request.headers.get("X-CSRF-Token", "")
     if not expected or not hmac.compare_digest(expected, provided):
-        return api_error(403, "Jeton de sécurité invalide. Recharge la page.")
+        return api_error(403, "csrf", "Ta page n'est plus à jour. Recharge-la puis réessaie.")
     return None
 
 
@@ -216,6 +226,7 @@ CSP = "; ".join([
     "img-src 'self' data:",
     "connect-src 'self'",
     "font-src 'self'",
+    "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -240,28 +251,34 @@ def security_headers(response):
     return response
 
 
+_HTTP_ERRORS = {
+    400: ("bad_request", "La requête envoyée est invalide. Recharge la page et réessaie."),
+    404: ("not_found", "Cette page n'existe pas."),
+    405: ("method_not_allowed", "Cette action n'est pas autorisée."),
+    413: ("payload_too_large", "Le contenu envoyé est trop volumineux."),
+    415: ("unsupported_media_type", "Format de requête non pris en charge. Recharge la page."),
+}
+
+
 @app.errorhandler(HTTPException)
 def http_error(exc):
-    messages = {
-        400: "Requête invalide.",
-        404: "Page introuvable.",
-        405: "Méthode non autorisée.",
-        413: "Requête trop volumineuse.",
-        415: "Format de requête non supporté.",
-    }
-    return api_error(exc.code or 500, messages.get(exc.code, "Erreur."))
+    code, message = _HTTP_ERRORS.get(exc.code, ("http_error", "La requête n'a pas pu aboutir."))
+    return api_error(exc.code or 500, code, message)
 
 
 @app.errorhandler(db.DatabaseUnavailable)
 def database_unavailable(exc):
     log.warning("Base de données indisponible : %s", exc)
-    return api_error(503, "Le serveur se réveille encore. Réessaie dans quelques secondes.")
+    return api_error(503, "db_unavailable", "La base de données se réveille (elle se met en veille quand "
+                     "le chatbot n'est pas utilisé). Réessaie dans quelques secondes.", retry_after=5)
 
 
 @app.errorhandler(Exception)
 def unexpected_error(exc):
-    log.exception("Erreur inattendue sur %s", request.path)
-    return api_error(500, "Erreur interne du serveur.")
+    ref = error_reference()
+    log.exception("Erreur inattendue [réf. %s] sur %s", ref, request.path)
+    return api_error(500, "server_error", f"Une erreur inattendue s'est produite. Réessaie ; si ça continue, "
+                     f"préviens l'administrateur (référence {ref}).")
 
 
 def json_body():
@@ -290,6 +307,19 @@ def current_user():
     return user
 
 
+def session_expired():
+    return api_error(401, "session_expired", "Ta session a expiré. Reconnecte-toi pour continuer.")
+
+
+def public_settings():
+    return {
+        "csrf_token": csrf_token(),
+        "max_input_chars": MAX_INPUT_CHARS,
+        "demo": ai.DEMO_MODE,
+        "model": ai.MODEL,
+    }
+
+
 # ======================================================================= ROUTES
 
 @app.get("/")
@@ -297,58 +327,76 @@ def home():
     return render_template("index.html")
 
 
-_health = {"at": 0.0, "ready": False}
+@app.get("/favicon.ico")
+def favicon():
+    return app.send_static_file("icons/favicon-32.png")
+
+
+@app.get("/healthz")
+def healthz():
+    """Pour l'hébergeur : le processus répond (ne touche pas à la base)."""
+    return jsonify({"ok": True})
+
+
+_health = {"at": 0.0, "ready": False, "state": "starting"}
 _health_lock = threading.Lock()
+_MISCONFIGURED_HINTS = ("password authentication failed", "tenant or user not found", "could not translate host name",
+                        "does not exist", "no pg_hba.conf entry", "invalid dsn", "invalid connection option")
 
 
 @app.get("/health")
 def health():
-    # Résultat gardé 5 s : un bot qui martèle /health ne martèle pas la base
+    """Pour l'interface : la base de données est-elle prête ? (résultat gardé 5 s)"""
     with _health_lock:
         if time.monotonic() - _health["at"] > 5:
             try:
                 db.ping()
-                _health["ready"] = True
+                _health.update(ready=True, state="ok")
             except Exception as exc:  # noqa: BLE001 - on veut juste savoir si la base répond
-                log.info("Health check : base pas prête (%s)", exc.__class__.__name__)
-                _health["ready"] = False
+                text = str(exc).lower()
+                state = "misconfigured" if any(h in text for h in _MISCONFIGURED_HINTS) else "starting"
+                log.warning("Health check : base pas prête (%s) : %s", state, exc)
+                _health.update(ready=False, state=state)
             _health["at"] = time.monotonic()
-        ready = _health["ready"]
+        ready, state = _health["ready"], _health["state"]
     if ready:
-        return jsonify({"ready": True})
-    return jsonify({"ready": False, "message": "Réveil de la base de données..."}), 503
+        return jsonify({"ready": True, "state": "ok"})
+    if state == "misconfigured":
+        message = ("Le chatbot n'arrive pas à se connecter à sa base de données. "
+                   "L'administrateur doit vérifier la configuration (DATABASE_URL).")
+    else:
+        message = "La base de données se réveille, encore quelques secondes..."
+    return jsonify({"ready": False, "state": state, "message": message}), 503
 
 
 @app.get("/me")
 def me():
-    base = {"csrf_token": csrf_token(), "max_input_chars": MAX_INPUT_CHARS}
     if "user" not in session:
-        return jsonify({"logged": False, **base})
+        return jsonify({"logged": False, **public_settings()})
     user = current_user()
     if user is None:
-        return jsonify({"logged": False, "csrf_token": new_csrf_token(), "max_input_chars": MAX_INPUT_CHARS})
-    return jsonify({"logged": True, "username": user.username, "messages_restants": user.remaining, **base})
+        new_csrf_token()
+        return jsonify({"logged": False, "expired": True, **public_settings()})
+    return jsonify({"logged": True, "username": user.username, "messages_restants": user.remaining, **public_settings()})
 
 
 @app.post("/login")
 def login():
     ip = client_ip()
     if not login_limiter.hit(ip):
-        return api_error(429, "Trop de tentatives. Réessaie dans une minute.")
+        return api_error(429, "too_many_requests", "Trop de tentatives de connexion. Patiente une minute.", retry_after=60)
 
     data = json_body()
     if data is None:
-        return api_error(400, "Requête invalide.")
+        return api_error(400, "bad_request", "La requête envoyée est invalide. Recharge la page et réessaie.")
     username = data.get("username")
     password = data.get("password")
-    if not isinstance(username, str) or not isinstance(password, str):
-        return api_error(400, "Champs manquants.")
+    if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password.strip():
+        return api_error(400, "missing_fields", "Indique ton nom d'utilisateur et ton mot de passe.")
     username = username.strip()
     password = password.strip()
-    if not username or not password:
-        return api_error(400, "Champs manquants.")
     if len(username) > MAX_USERNAME_CHARS or len(password) > MAX_PASSWORD_CHARS:
-        return api_error(401, "Identifiants invalides.")
+        return api_error(401, "invalid_credentials", "Nom d'utilisateur ou mot de passe incorrect.")
 
     with db.transaction() as cur:
         by_ip, by_user = db.recent_login_failures(cur, ip, username, LOGIN_WINDOW_MINUTES)
@@ -358,12 +406,13 @@ def login():
         user = None if blocked else db.get_user(cur, username)
     if blocked:
         log.warning("Connexion bloquée (trop d'échecs) : ip=%s utilisateur=%r", ip, username)
-        return api_error(429, f"Trop de tentatives. Réessaie dans {LOGIN_WINDOW_MINUTES} minutes.")
+        return api_error(429, "login_locked", f"Trop de tentatives ratées. Par sécurité, la connexion est "
+                         f"bloquée pendant {LOGIN_WINDOW_MINUTES} minutes.", retry_after=LOGIN_WINDOW_MINUTES * 60)
 
     if not db.verify_password(user.stored_password if user else None, password):
         db.record_login_failure(ip, username)
         log.info("Échec de connexion : ip=%s utilisateur=%r", ip, username)
-        return api_error(401, "Identifiants invalides.")
+        return api_error(401, "invalid_credentials", "Nom d'utilisateur ou mot de passe incorrect.")
 
     stored = user.stored_password
     if not db.is_hashed(stored):
@@ -378,14 +427,9 @@ def login():
     session["user"] = user.username
     session["pwv"] = db.password_fingerprint(stored, SECRET_KEY)
     session.permanent = True
-    token = new_csrf_token()
+    new_csrf_token()
     log.info("Connexion réussie : %r depuis %s", user.username, ip)
-    return jsonify({
-        "success": True,
-        "username": user.username,
-        "csrf_token": token,
-        "messages_restants": user.remaining,
-    })
+    return jsonify({"success": True, "username": user.username, "messages_restants": user.remaining, **public_settings()})
 
 
 @app.post("/logout")
@@ -395,6 +439,24 @@ def logout():
         conversations.forget(username)
     session.clear()
     return jsonify({"success": True, "csrf_token": new_csrf_token()})
+
+
+@app.get("/conversation")
+def get_conversation():
+    """Permet à l'interface de réafficher la conversation après un rechargement de page."""
+    user = current_user()
+    if user is None:
+        return session_expired()
+    return jsonify({"messages": conversations.get(user.username)})
+
+
+@app.post("/conversation/reset")
+def reset_conversation():
+    user = current_user()
+    if user is None:
+        return session_expired()
+    conversations.forget(user.username)
+    return jsonify({"success": True})
 
 
 # ----------------------------------------------------------------------- STREAM
@@ -413,6 +475,8 @@ class StreamJob:
         self.tokens = 0
         self.failed = False
         self.completed = False
+        self.input_tokens = None
+        self.output_tokens = None
         self._closed = False
         self._lock = threading.Lock()
 
@@ -436,9 +500,16 @@ class StreamJob:
         else:
             status = db.STATUS_ABORTED
         try:
-            db.finish_reservation(self.reservation.usage_id, status, refund=self.refundable)
+            db.finish_reservation(self.reservation.usage_id, status, refund=self.refundable,
+                                  input_tokens=self.input_tokens, output_tokens=self.output_tokens)
         except Exception:  # noqa: BLE001 - la réservation expirera toute seule
             log.exception("Impossible de clore la réservation %s", self.reservation.usage_id)
+
+
+_FINISH_NOTICES = {
+    "length": "La réponse a été coupée car elle était trop longue. Tu peux demander « continue ».",
+    "content_filter": "La réponse a été interrompue par le filtre de sécurité de l'IA.",
+}
 
 
 def generate(job, username, message):
@@ -452,42 +523,42 @@ def generate(job, username, message):
             if acquired:
                 break
             if time.monotonic() >= deadline:
-                yield sse({"type": "error", "content": "La file d'attente est trop longue. Ton message n'a pas été décompté, réessaie plus tard."})
+                yield sse({"type": "error", "code": "queue_timeout", "retryable": True, "refunded": True,
+                           "content": "Il y a trop de monde en ce moment et l'attente a été trop longue. "
+                                      "Ton message n'a pas été décompté, réessaie dans quelques minutes."})
                 return
             yield sse({"type": "queue", "position": position})
             stream_queue.wait(1.0)
 
         yield sse({"type": "generating"})
 
-        # -------- appel OpenAI --------
+        # -------- appel à l'IA --------
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
         if MAX_CONTEXT_MESSAGES:
             messages += conversations.get(username)
         messages.append({"role": "user", "content": message})
 
         job.api_called = True
-        completion = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=messages,
-            temperature=0.2,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            stream=True,
-        )
         parts = []
+        finish = {}
+        reply = ai.stream_chat(messages, MAX_OUTPUT_TOKENS)
         try:
-            for chunk in completion:
-                if not chunk.choices:
-                    continue
-                token = chunk.choices[0].delta.content
-                if token:
-                    parts.append(token)
+            for kind, value in reply:
+                if kind == "token":
+                    parts.append(value)
                     job.tokens += 1
-                    yield sse({"type": "token", "content": token})
+                    yield sse({"type": "token", "content": value})
+                else:
+                    finish = value
         finally:
-            # Client parti ou erreur : on coupe OpenAI tout de suite (on arrête de payer)
-            completion.close()
+            reply.close()  # client parti : on coupe immédiatement l'appel à l'IA
 
-        if MAX_CONTEXT_MESSAGES:
+        job.input_tokens = finish.get("input_tokens")
+        job.output_tokens = finish.get("output_tokens")
+        notice = _FINISH_NOTICES.get(finish.get("finish_reason"))
+        if notice:
+            yield sse({"type": "notice", "content": notice})
+        if MAX_CONTEXT_MESSAGES and parts:
             conversations.append(username, message, "".join(parts))
         job.completed = True
         job.close()
@@ -495,14 +566,22 @@ def generate(job, username, message):
 
     except GeneratorExit:
         raise
-    except Exception:  # noqa: BLE001 - on ne renvoie jamais le détail technique au navigateur
+    except Exception as exc:  # noqa: BLE001 - jamais de détail technique dans le navigateur
         job.failed = True
-        log.exception("Erreur pendant la génération pour %r", username)
-        if job.tokens == 0:
-            text = "Le service d'IA ne répond pas. Ton message n'a pas été décompté, réessaie dans un instant."
+        if isinstance(exc, ai.AIError):
+            err = exc
+            log.warning("Erreur IA [%s] pour %r : %r", err.code, username, exc.__cause__ or exc)
         else:
-            text = "La réponse a été interrompue par une erreur du service d'IA."
-        yield sse({"type": "error", "content": text})
+            ref = error_reference()
+            log.exception("Erreur inattendue [réf. %s] pendant la génération pour %r", ref, username)
+            err = ai.AIError("server_error", f"Une erreur inattendue s'est produite (référence {ref}).")
+        text = err.message
+        refunded = job.tokens == 0
+        if refunded:
+            text += " Ton message n'a pas été décompté."
+        else:
+            text = "La réponse a été interrompue. " + text
+        yield sse({"type": "error", "code": err.code, "content": text, "retryable": err.retryable, "refunded": refunded})
     finally:
         job.close()
 
@@ -511,23 +590,24 @@ def generate(job, username, message):
 def stream():
     ip = client_ip()
     if not stream_limiter.hit(ip):
-        return api_error(429, "Trop de messages. Ralentis un peu.")
+        return api_error(429, "too_many_requests", "Trop de messages envoyés d'un coup. Patiente une minute.", retry_after=60)
 
     user = current_user()
     if user is None:
-        return api_error(401, "Session expirée, reconnecte-toi.")
+        return session_expired()
 
     data = json_body()
     if data is None or not isinstance(data.get("message"), str):
-        return api_error(400, "Message invalide.")
+        return api_error(400, "bad_request", "La requête envoyée est invalide. Recharge la page et réessaie.")
     message = data["message"].strip()
     if not message:
-        return api_error(400, "Message vide.")
+        return api_error(400, "message_empty", "Ton message est vide.")
     if len(message) > MAX_INPUT_CHARS:
-        return api_error(413, f"Message trop long ({len(message)} caractères, maximum {MAX_INPUT_CHARS}).")
+        return api_error(413, "message_too_long", f"Ton message est trop long ({len(message)} caractères). "
+                         f"Raccourcis-le à {MAX_INPUT_CHARS} caractères maximum.")
 
     if stream_queue.is_full():
-        return api_error(503, "Le chatbot est saturé. Réessaie dans un instant.")
+        return api_error(503, "queue_full", "Il y a trop de monde en ce moment. Réessaie dans une minute.", retry_after=60)
 
     try:
         reservation = db.reserve_message(
@@ -541,13 +621,13 @@ def stream():
     except db.ReservationError as exc:
         if exc.status == 429:
             log.warning("Limite de messages atteinte pour %r (ip=%s)", user.username, ip)
-        return api_error(exc.status, exc.message)
+        return api_error(exc.status, exc.code, exc.message, retry_after=exc.retry_after)
 
     try:
         ticket = stream_queue.join()
     except QueueFull:
         db.finish_reservation(reservation.usage_id, db.STATUS_REFUNDED, refund=True)
-        return api_error(503, "Le chatbot est saturé. Réessaie dans un instant.")
+        return api_error(503, "queue_full", "Il y a trop de monde en ce moment. Réessaie dans une minute.", retry_after=60)
 
     job = StreamJob(reservation, ticket)
     response = Response(

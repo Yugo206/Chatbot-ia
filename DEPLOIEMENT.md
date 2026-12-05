@@ -1,0 +1,160 @@
+# Mettre le chatbot en ligne
+
+Ce guide met le chatbot en ligne gratuitement avec **Supabase** (base de données) et **Render**
+(hébergement). Prévois environ 30 minutes. Tu n'as rien à installer sur un serveur.
+
+> Informations vérifiées en décembre 2026. Les offres gratuites changent souvent : en cas de doute,
+> la page officielle de chaque service fait foi.
+
+---
+
+## 0. Avant de commencer
+
+- Le code est sur GitHub et les tests passent (onglet **Actions** du dépôt, coche verte).
+- Tu as lu [SECURITE.md](SECURITE.md), au moins la partie « À faire de ton côté ».
+- Sur ton ordinateur : Python 3.13 et le dépôt cloné, pour créer les comptes (étape 3).
+
+---
+
+## 1. La base de données : Supabase
+
+1. Crée un projet sur [supabase.com](https://supabase.com) :
+   - choisis une région proche de tes utilisateurs, par exemple Frankfurt ou Paris ;
+   - choisis un mot de passe de base **long et aléatoire**, et garde-le.
+2. Récupère l'adresse de connexion :
+   - bouton **Connect** en haut du tableau de bord ;
+   - choisis **Session pooler** (port **5432**). L'adresse a cette forme :
+     ```
+     postgresql://postgres.<ref-du-projet>:<mot-de-passe>@aws-0-<region>.pooler.supabase.com:5432/postgres
+     ```
+   - Prends bien le *pooler*. L'adresse directe `db.<ref>.supabase.co` ne fonctionne qu'en IPv6,
+     que la plupart des hébergeurs ne gèrent pas.
+   - Si le mot de passe contient des caractères spéciaux (`@ : / ? #` …), encode-les dans l'URL
+     (`@` → `%40`, etc.), ou choisis un mot de passe fait seulement de lettres et de chiffres.
+3. Les tables se créent **toutes seules** au premier démarrage. L'application active aussi la
+   *Row Level Security* sur ses tables : l'API publique de Supabase (clé `anon`) ne peut ni lire ni
+   modifier les comptes. Tu peux le vérifier dans **Advisors › Security Advisor**.
+
+**Bon à savoir.** Sur l'offre gratuite, Supabase met le projet **en pause après une semaine sans
+activité**.
+- Il faut alors cliquer sur **Restore** dans le tableau de bord.
+- Pendant ce temps, l'interface affiche l'écran « Démarrage du chatbot ».
+- Au bout d'une minute et demie, cet écran rappelle à l'administrateur de vérifier la pause.
+
+---
+
+## 2. L'IA : OpenAI
+
+1. Sur [platform.openai.com](https://platform.openai.com), crée une **clé d'API** limitée à un projet.
+   Ne la colle nulle part ailleurs que chez l'hébergeur.
+2. **Fixe un budget mensuel** dans *Settings › Limits*. C'est la dernière barrière si tout le reste
+   échouait. Pour un usage normal, 5 $ suffisent largement (voir l'estimation dans SECURITE.md).
+3. Vérifie que le modèle `gpt-6-luna` est autorisé dans les réglages du projet (liste des modèles
+   autorisés).
+   - Pour changer de modèle, modifie la variable `OPENAI_MODEL`.
+   - L'application s'adapte toute seule aux paramètres que le modèle accepte.
+
+---
+
+## 3. Créer les comptes (depuis ton ordinateur)
+
+Il n'y a pas d'inscription publique : c'est toi qui crées les comptes.
+
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows : .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Dans `.env`, remplis au minimum :
+- `DATABASE_URL` : l'adresse Supabase de l'étape 1 ;
+- `SECRET_KEY` : n'importe quelle valeur longue (elle sert seulement aux commandes locales) ;
+- `AI_PROVIDER=fake`, pour ne pas avoir besoin de la clé OpenAI en local.
+
+Puis :
+
+```bash
+python manage.py init-db
+python manage.py create-user alice --messages 50       # le mot de passe est demandé (ou généré)
+python manage.py list-users
+```
+
+---
+
+## 4. L'hébergement : Render
+
+Le fichier [`render.yaml`](render.yaml) contient déjà toute la configuration.
+
+1. Sur [render.com](https://render.com) : **New › Blueprint**, puis choisis ce dépôt GitHub.
+2. Render te demande les deux valeurs secrètes :
+   - `OPENAI_API_KEY` : ta clé OpenAI ;
+   - `DATABASE_URL` : l'adresse Supabase de l'étape 1.
+
+   `SECRET_KEY` est générée automatiquement.
+3. Clique sur **Apply**, puis attends la fin du déploiement (2 à 3 minutes) et ouvre l'adresse
+   `https://chatbot-ia-xxxx.onrender.com`.
+
+Ce que contient déjà `render.yaml` :
+
+| Réglage | Valeur | Pourquoi |
+|---------|--------|----------|
+| Commande | `gunicorn -c gunicorn.conf.py server:app` | Serveur de production |
+| Contrôle de santé | `/healthz` | Render redémarre l'app si elle ne répond plus |
+| `TRUST_PROXY_HOPS` | `1` | Render passe par un proxy : sans ça, les limites par adresse IP toucheraient tout le monde à la fois |
+| `DATABASE_SSLMODE` | `require` | Connexion chiffrée vers Supabase |
+| Python | 3.13 (fichier `.python-version`) | Version testée |
+
+**Bon à savoir.** Sur l'offre gratuite, Render **endort l'application après 15 minutes sans
+visite**.
+- La visite suivante attend environ une minute que le site se réveille.
+- Pour éviter cette attente, prends une offre payante.
+
+---
+
+## 5. Vérifier que tout marche
+
+1. `https://ton-site/healthz` répond `{"ok": true}`.
+2. La page d'accueil affiche la connexion. Connecte-toi avec un compte de l'étape 3.
+3. Envoie un message : la réponse s'affiche au fur et à mesure et le compteur de messages baisse.
+4. Le lendemain, depuis ton ordinateur, lance `python manage.py usage`. Tu verras :
+   - les messages envoyés ;
+   - les tokens consommés ;
+   - le coût estimé ;
+   - les connexions ratées.
+
+**Répétition générale sans payer.** Mets `AI_PROVIDER=fake` chez l'hébergeur : le site fonctionne
+avec le faux modèle et un badge « Mode démo » s'affiche. Retire la variable quand tout est prêt.
+
+---
+
+## 6. Autres hébergeurs
+
+L'application est un serveur Python classique. Le fichier `Procfile` est reconnu par la plupart des
+hébergeurs, par exemple Railway, Scalingo ou Heroku. Ailleurs :
+
+- installe les dépendances : `pip install -r requirements.txt` ;
+- démarre l'application : `gunicorn -c gunicorn.conf.py server:app`. Le port est lu dans la
+  variable `PORT`.
+- règle les variables : `OPENAI_API_KEY`, `SECRET_KEY` (64 caractères aléatoires) et `DATABASE_URL`.
+  Ajoute `TRUST_PROXY_HOPS=1` si l'hébergeur met un proxy devant l'app, ce qui est presque toujours
+  le cas.
+- garde **un seul processus** (`WEB_CONCURRENCY=1`). La file d'attente est en mémoire : voir SECURITE.md.
+
+---
+
+## 7. Si quelque chose ne va pas
+
+L'interface affiche toujours un message en français. Voici à quoi chacun correspond :
+
+| Message affiché | Cause probable | Que faire |
+|-----------------|----------------|-----------|
+| « Démarrage du chatbot… réveil de la base de données » qui dure | Projet Supabase en pause | Tableau de bord Supabase › **Restore** |
+| « Le chatbot n'arrive pas à se connecter à sa base de données » | `DATABASE_URL` incorrecte | Reprends l'adresse *Session pooler* et vérifie le mot de passe (étape 1) |
+| « Sa clé d'accès à l'IA est refusée » | Clé OpenAI invalide ou supprimée | Nouvelle clé dans `OPENAI_API_KEY`, puis redéploie |
+| « Le modèle d'IA choisi n'est pas accessible » | Modèle non autorisé pour le projet OpenAI | Autorise-le (étape 2) ou change `OPENAI_MODEL` |
+| « Le chatbot n'a plus de crédit chez OpenAI » | Budget atteint ou crédit épuisé | Page *Billing* d'OpenAI |
+| « Le chatbot a atteint sa limite de messages pour aujourd'hui » (pour tout le monde) | Plafond `GLOBAL_DAILY_MESSAGE_LIMIT` atteint | Normal : protection anti-abus. Augmente-le si besoin |
+| « Une erreur inattendue s'est produite (référence ABC123) » | Bug | Cherche `ABC123` dans les journaux Render (onglet **Logs**) |
+
+Les journaux de l'hébergeur donnent toujours le détail technique. L'interface ne le montre jamais, pour
+ne rien révéler à un attaquant.

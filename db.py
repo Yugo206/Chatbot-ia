@@ -34,10 +34,12 @@ class DatabaseUnavailable(Exception):
 class ReservationError(Exception):
     """Le message ne peut pas être envoyé (quota, limite, réponse déjà en cours...)."""
 
-    def __init__(self, status, message):
+    def __init__(self, status, code, message, retry_after=None):
         super().__init__(message)
         self.status = status
+        self.code = code
         self.message = message
+        self.retry_after = retry_after
 
 
 # ---------------------------------------------------------------- connexions
@@ -105,6 +107,8 @@ CREATE TABLE IF NOT EXISTS usage_log (
     finished_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS usage_log_user_idx ON usage_log (username, created_at);
+ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS input_tokens INTEGER;
+ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS output_tokens INTEGER;
 
 CREATE TABLE IF NOT EXISTS daily_usage (
     day   DATE PRIMARY KEY,
@@ -136,7 +140,41 @@ def _ensure_schema(conn):
                 if row and row[0] != "text":
                     log.warning("Conversion de users.mdp (%s) en TEXT pour stocker les hachages", row[0])
                     cur.execute("ALTER TABLE users ALTER COLUMN mdp TYPE TEXT")
+                _lock_down_tables(cur)
         _schema_ready = True
+
+
+APP_TABLES = ("users", "login_failures", "usage_log", "daily_usage")
+
+
+def _lock_down_tables(cur):
+    """Supabase publie automatiquement les tables du schéma public via son API REST.
+
+    On active la Row Level Security (sans aucune règle) : l'API publique ne voit
+    plus rien, tandis que l'application, propriétaire des tables, y accède
+    normalement. On retire aussi les droits des rôles publics de Supabase s'ils
+    existent. Sans effet gênant sur un PostgreSQL classique.
+    """
+    cur.execute(
+        """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relname = ANY(%s)
+             AND pg_get_userbyid(c.relowner) = current_user AND NOT c.relrowsecurity""",
+        (list(APP_TABLES),),
+    )
+    for (table,) in cur.fetchall():
+        log.warning("Activation de la Row Level Security sur la table %s", table)
+        cur.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
+    cur.execute("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")
+    public_roles = [r[0] for r in cur.fetchall()]
+    if public_roles:
+        cur.execute("SAVEPOINT revoke_public")
+        try:
+            for table in APP_TABLES:
+                cur.execute(f'REVOKE ALL ON TABLE "{table}" FROM {", ".join(public_roles)}')
+            cur.execute("RELEASE SAVEPOINT revoke_public")
+        except psycopg2.Error as exc:
+            cur.execute("ROLLBACK TO SAVEPOINT revoke_public")
+            log.warning("Impossible de retirer les droits des rôles publics Supabase : %s", exc)
 
 
 def ping():
@@ -268,24 +306,35 @@ def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_se
         cur.execute("SELECT message_restant FROM users WHERE username = %s FOR UPDATE", (username,))
         row = cur.fetchone()
         if row is None:
-            raise ReservationError(401, "Session invalide, reconnecte-toi.")
+            raise ReservationError(401, "session_expired", "Ta session a expiré. Reconnecte-toi pour continuer.")
         if (row[0] or 0) <= 0:
-            raise ReservationError(402, "Tu n'as plus de messages disponibles.")
+            raise ReservationError(402, "quota_exhausted", "Tu as utilisé tous tes messages. "
+                                   "Demande à l'administrateur de t'en ajouter.")
 
         cur.execute(
             """SELECT
                  count(*) FILTER (WHERE status = %s AND created_at > now() - make_interval(secs => %s)),
                  count(*) FILTER (WHERE created_at > now() - interval '1 minute'),
-                 count(*)
+                 count(*),
+                 EXTRACT(EPOCH FROM min(created_at) FILTER (WHERE created_at > now() - interval '1 minute')
+                                    + interval '1 minute' - now()),
+                 EXTRACT(EPOCH FROM min(created_at) + interval '1 hour' - now())
                FROM usage_log
                WHERE username = %s AND created_at > now() - interval '1 hour'""",
             (STATUS_RESERVED, stale_seconds, username),
         )
-        in_flight, last_minute, last_hour = cur.fetchone()
+        in_flight, last_minute, last_hour, wait_minute, wait_hour = cur.fetchone()
         if in_flight:
-            raise ReservationError(409, "Une réponse est déjà en cours. Attends qu'elle se termine.")
-        if last_minute >= per_minute or last_hour >= per_hour:
-            raise ReservationError(429, "Trop de messages en peu de temps. Patiente un peu.")
+            raise ReservationError(409, "busy_reply", "Une réponse est déjà en cours (peut-être dans un autre onglet). "
+                                   "Attends qu'elle se termine.")
+        if last_minute >= per_minute:
+            wait = max(1, int(float(wait_minute or 60)) + 1)
+            raise ReservationError(429, "user_rate_limited", f"Tu envoies des messages trop vite. "
+                                   f"Réessaie dans {_human_delay(wait)}.", retry_after=wait)
+        if last_hour >= per_hour:
+            wait = max(1, int(float(wait_hour or 3600)) + 1)
+            raise ReservationError(429, "user_rate_limited", f"Tu as atteint la limite de {per_hour} messages par heure. "
+                                   f"Réessaie dans {_human_delay(wait)}.", retry_after=wait)
 
         # Plafond global : incrément atomique, refusé si la limite est atteinte
         cur.execute(
@@ -298,7 +347,8 @@ def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_se
         day_row = cur.fetchone()
         if day_row is None:
             log.warning("Plafond global quotidien atteint (%s messages)", daily_limit)
-            raise ReservationError(503, "Le chatbot a atteint sa limite du jour. Reviens demain.")
+            raise ReservationError(503, "daily_limit", "Le chatbot a atteint sa limite de messages pour "
+                                   "aujourd'hui. Reviens demain !")
 
         cur.execute(
             "UPDATE users SET message_restant = message_restant - 1 WHERE username = %s RETURNING message_restant",
@@ -312,16 +362,30 @@ def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_se
         return Reservation(cur.fetchone()[0], username, remaining)
 
 
-def finish_reservation(usage_id, status, refund):
+def finish_reservation(usage_id, status, refund, input_tokens=None, output_tokens=None):
     """Clôt une réservation. Ne fait rien si elle est déjà close (pas de double remboursement)."""
     with transaction() as cur:
         cur.execute(
-            """UPDATE usage_log SET status = %s, finished_at = now()
+            """UPDATE usage_log SET status = %s, finished_at = now(), input_tokens = %s, output_tokens = %s
                WHERE id = %s AND status = %s
                RETURNING username, day""",
-            (status, usage_id, STATUS_RESERVED),
+            (status, input_tokens, output_tokens, usage_id, STATUS_RESERVED),
         )
         row = cur.fetchone()
         if row and refund:
             cur.execute("UPDATE users SET message_restant = message_restant + 1 WHERE username = %s", (row[0],))
             cur.execute("UPDATE daily_usage SET count = GREATEST(count - 1, 0) WHERE day = %s", (row[1],))
+
+
+def _human_delay(seconds):
+    if seconds < 60:
+        return f"{seconds} seconde{'s' if seconds > 1 else ''}"
+    minutes = (seconds + 59) // 60
+    return f"{minutes} minute{'s' if minutes > 1 else ''}"
+
+
+def get_remaining(username):
+    with transaction() as cur:
+        cur.execute("SELECT message_restant FROM users WHERE username = %s", (username,))
+        row = cur.fetchone()
+        return (row[0] or 0) if row else 0

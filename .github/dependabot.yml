@@ -1,0 +1,15 @@
+# Propose automatiquement (par pull request) les mises à jour de sécurité et de version
+# des dépendances Python et des actions GitHub. Les tests tournent sur chaque proposition.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

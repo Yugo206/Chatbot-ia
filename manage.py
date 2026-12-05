@@ -7,11 +7,12 @@ Exemples :
   python manage.py set-password alice
   python manage.py set-messages alice 100
   python manage.py list-users
-  python manage.py usage                   # consommation des 7 derniers jours
+  python manage.py usage                   # consommation récente et coût estimé
   python manage.py cleanup                 # supprime les vieux journaux
 """
 import argparse
 import getpass
+import os
 import sys
 
 from dotenv import load_dotenv
@@ -23,7 +24,12 @@ import db  # noqa: E402  (après load_dotenv pour lire DATABASE_URL)
 MIN_PASSWORD_CHARS = 12
 
 
-def ask_password():
+def ask_password(env_name=None):
+    if env_name:
+        value = os.environ.get(env_name, "")
+        if len(value) < MIN_PASSWORD_CHARS:
+            sys.exit(f"La variable {env_name} doit contenir un mot de passe d'au moins {MIN_PASSWORD_CHARS} caractères.")
+        return value, False
     if not sys.stdin.isatty():
         return db.generate_password(), True
     first = getpass.getpass(f"Mot de passe ({MIN_PASSWORD_CHARS} caractères min., vide = généré automatiquement) : ")
@@ -55,7 +61,7 @@ def cmd_hash_passwords(_args):
 
 
 def cmd_create_user(args):
-    password, generated = ask_password()
+    password, generated = ask_password(args.password_env)
     with db.transaction() as cur:
         # (pas de ON CONFLICT : les anciennes tables users n'ont pas forcément de clé unique)
         cur.execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
@@ -72,7 +78,7 @@ def cmd_create_user(args):
 
 
 def cmd_set_password(args):
-    password, generated = ask_password()
+    password, generated = ask_password(args.password_env)
     with db.transaction() as cur:
         cur.execute("UPDATE users SET mdp = %s WHERE username = %s", (db.hash_password(password), args.username))
         if cur.rowcount == 0:
@@ -122,9 +128,21 @@ def cmd_usage(_args):
         top = cur.fetchall()
         cur.execute("SELECT count(*) FROM login_failures WHERE created_at > now() - interval '24 hours'")
         failures = cur.fetchone()[0]
+        cur.execute(
+            """SELECT day, coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0)
+               FROM usage_log WHERE day > current_date - 30 GROUP BY day ORDER BY day"""
+        )
+        tokens = cur.fetchall()
+    price_in = float(os.environ.get("AI_PRICE_INPUT_PER_M", "0.10"))
+    price_out = float(os.environ.get("AI_PRICE_OUTPUT_PER_M", "0.50"))
     print("Messages par jour (7 derniers jours) :")
     for day, count in days:
         print(f"  {day}  {count}")
+    total_in = sum(t[1] for t in tokens)
+    total_out = sum(t[2] for t in tokens)
+    cost = total_in / 1e6 * price_in + total_out / 1e6 * price_out
+    print(f"Tokens sur 30 jours : {total_in} en entrée, {total_out} en sortie "
+          f"-> coût estimé {cost:.4f} $ (tarifs {price_in} $ / {price_out} $ par million, à vérifier chez OpenAI)")
     print("Plus gros consommateurs (24 h) :")
     for username, count in top:
         print(f"  {username:<30} {count}")
@@ -151,10 +169,12 @@ def main():
     p = sub.add_parser("create-user", help="crée un compte")
     p.add_argument("username")
     p.add_argument("--messages", type=int, default=20)
+    p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
     p.set_defaults(func=cmd_create_user)
 
     p = sub.add_parser("set-password", help="change un mot de passe (déconnecte les sessions)")
     p.add_argument("username")
+    p.add_argument("--password-env", metavar="VARIABLE", help="lit le mot de passe dans cette variable d'environnement")
     p.set_defaults(func=cmd_set_password)
 
     p = sub.add_parser("set-messages", help="fixe le nombre de messages restants")

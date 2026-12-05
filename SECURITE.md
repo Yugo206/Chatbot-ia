@@ -115,8 +115,18 @@ Un attaquant doit passer **toutes** ces barrières, dans l'ordre :
    n'est servi jusqu'au lendemain.
 6. **Budget OpenAI** (à régler de ton côté, point 3 ci-dessus) : la dernière barrière, hors de l'app.
 
-**Ordre de grandeur du pire cas** avec les réglages par défaut : 500 messages/jour × environ
-1 000 mots générés avec gpt-4o-mini, soit **moins de 1 € par jour** au tarif que je connais.
+**Ordre de grandeur du pire cas**, avec les réglages par défaut et `gpt-6-luna` (0,10 $ par million
+de tokens en entrée, 0,50 $ en sortie, tarif de décembre 2026).
+
+Un message au maximum :
+- environ 7 000 tokens envoyés : la consigne, les 10 derniers messages de la conversation et la
+  question ;
+- 1 000 tokens générés.
+
+Cela fait **environ 0,001 $ par message**. Avec 500 messages par jour, cela donne **0,60 $ par jour
+au pire**, soit moins de 20 $ par mois même si un attaquant épuisait le plafond tous les jours.
+`python manage.py usage` affiche la consommation réelle.
+
 ⚠️ Les prix changent : vérifie la page officielle des tarifs OpenAI et ajuste le plafond.
 
 ---
@@ -128,17 +138,37 @@ Voir `.env.example` pour la liste complète. Les principales :
 | Variable | Défaut | Rôle |
 |----------|--------|------|
 | `SECRET_KEY` | — (obligatoire) | Signature des sessions, 32 caractères min. |
-| `OPENAI_API_KEY` | — (obligatoire) | Clé OpenAI |
+| `OPENAI_API_KEY` | — (obligatoire sauf en mode démo) | Clé OpenAI |
+| `AI_PROVIDER` | `openai` | `fake` = mode démo, faux modèle gratuit (jamais en production réelle) |
+| `OPENAI_MODEL` | `gpt-6-luna` | Modèle utilisé |
+| `OPENAI_REASONING_EFFORT` | `none` | Réflexion du modèle : `none` est le plus rapide et le moins cher |
 | `DATABASE_URL` | — (obligatoire) | PostgreSQL |
 | `DATABASE_SSLMODE` | `require` | `verify-full` si ton hébergeur de base le permet (vérifie aussi le certificat) |
 | `GLOBAL_DAILY_MESSAGE_LIMIT` | 500 | Plafond total de messages par jour |
 | `USER_MESSAGES_PER_MINUTE` / `_PER_HOUR` | 5 / 40 | Débit maximum par compte |
-| `MAX_INPUT_CHARS` | 450 | Longueur maximum d'une question |
+| `MAX_INPUT_CHARS` | 1000 | Longueur maximum d'une question |
 | `MAX_OUTPUT_TOKENS` | 1000 | Longueur maximum d'une réponse |
 | `MAX_CONCURRENT_STREAMS` | 1 | Réponses générées en même temps |
 | `MAX_QUEUE_LENGTH` | 20 | Personnes en attente au maximum |
-| `TRUST_PROXY_HOPS` | 0 | Mets 1 derrière le proxy de ton hébergeur |
+| `TRUST_PROXY_HOPS` | 0 | Mets 1 derrière le proxy de ton hébergeur (déjà fait dans `render.yaml`) |
 | `SESSION_LIFETIME_HOURS` | 24 | Durée d'une session |
+
+---
+
+## Protections ajoutées avec la nouvelle interface
+
+- **Supabase** : l'application active la *Row Level Security* sur ses tables et retire les droits des
+  rôles `anon` et `authenticated`. La clé publique de Supabase ne peut donc pas lire les comptes, même
+  si elle fuitait.
+- **Erreurs** : le navigateur ne reçoit jamais de détail technique, seulement un code et une phrase
+  en français. Une erreur inattendue donne une *référence* (ex. `ABC123`) à retrouver dans les
+  journaux du serveur.
+- **Quota juste** : si l'IA échoue avant d'avoir écrit quoi que ce soit, le message n'est pas
+  décompté, et l'interface le dit. Si l'IA a déjà commencé à répondre (donc à facturer), il l'est.
+- **Coût maîtrisé** : la longueur des réponses est plafonnée, réflexion du modèle comprise. Les
+  tokens consommés sont enregistrés pour chaque message.
+- **Mises à jour** : Dependabot propose chaque semaine les correctifs de sécurité des dépendances.
+  Les tests automatiques (sécurité et interface) tournent sur chaque proposition.
 
 ---
 

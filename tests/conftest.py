@@ -6,9 +6,6 @@ ATTENTION : la base indiquée est VIDÉE à chaque test. Ne mets jamais la base 
 """
 import os
 import sys
-import threading
-import time
-import types
 
 import pytest
 
@@ -17,6 +14,8 @@ if not TEST_DATABASE_URL:
     pytest.skip("TEST_DATABASE_URL non défini : tests ignorés", allow_module_level=True)
 
 os.environ.update({
+    # Configuration de production (OpenAI, gpt-6-luna) ; le client est remplacé par le faux modèle
+    "AI_PROVIDER": "openai",
     "OPENAI_API_KEY": "sk-test-factice",
     "SECRET_KEY": "t" * 64,
     "DATABASE_URL": TEST_DATABASE_URL,
@@ -25,49 +24,12 @@ os.environ.update({
 })
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import ai  # noqa: E402
 import db  # noqa: E402
 import server  # noqa: E402
+from fake_ai import FakeOpenAI  # noqa: E402
 
 PASSWORDS = {"alice": "alice-mot-de-passe", "bob": "bob-ancien-mdp", "carol": "carol-mot-de-passe"}
-
-
-# ------------------------------------------------------------------ faux OpenAI
-
-class FakeStream:
-    def __init__(self, owner):
-        self.owner = owner
-        self.closed = False
-
-    def __iter__(self):
-        for i, word in enumerate(self.owner.words):
-            if self.owner.fail_after is not None and i >= self.owner.fail_after:
-                raise RuntimeError("panne OpenAI simulée (détail secret)")
-            time.sleep(self.owner.delay)
-            yield types.SimpleNamespace(choices=[types.SimpleNamespace(delta=types.SimpleNamespace(content=word))])
-
-    def close(self):
-        self.closed = True
-
-
-class FakeOpenAI:
-    def __init__(self):
-        self.words = ["Bonjour", " ", "le", " ", "monde"]
-        self.delay = 0.0
-        self.fail_on_create = False
-        self.fail_after = None
-        self.calls = []
-        self.streams = []
-        self._lock = threading.Lock()
-        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create))
-
-    def create(self, **kwargs):
-        with self._lock:
-            self.calls.append(kwargs)
-        if self.fail_on_create:
-            raise RuntimeError("clé OpenAI invalide (détail secret)")
-        stream = FakeStream(self)
-        self.streams.append(stream)
-        return stream
 
 
 # ------------------------------------------------------------------ fixtures
@@ -85,7 +47,10 @@ def clean_state(monkeypatch):
         cur.execute("INSERT INTO users VALUES (%s, %s, 5)", ("carol", db.hash_password(PASSWORDS["carol"])))
 
     fake = FakeOpenAI()
-    monkeypatch.setattr(server, "client", fake)
+    fake.words = ["Bonjour", " ", "le", " ", "monde"]
+    fake.delay = 0.0
+    monkeypatch.setattr(ai, "client", fake)
+    monkeypatch.setattr(ai, "_adjustments", {})
     monkeypatch.setattr(server, "stream_queue", server.FairQueue(slots=1, max_waiting=20))
     monkeypatch.setattr(server, "conversations", server.ConversationStore(max_messages=10))
     for limiter in (server.flood_limiter, server.login_limiter, server.stream_limiter):
