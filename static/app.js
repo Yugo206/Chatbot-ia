@@ -1442,7 +1442,7 @@
 
     function choosePack(pack, card) {
         for (const c of els.packList.children) c.setAttribute("aria-pressed", String(c === card));
-        els.packHowto.textContent = `Pack ${pack.name} : donne ${euros(pack.price_cents)} à l'administrateur en lui `
+        els.packHowto.textContent = `Pack ${pack.name}\u00a0: donne ${euros(pack.price_cents)} à l'administrateur en lui `
             + `indiquant ton identifiant « ${state.username} ». Il te remet un code de ${plural(pack.credits, "crédit")} `
             + "à entrer juste en dessous.";
         els.packHowto.hidden = false;

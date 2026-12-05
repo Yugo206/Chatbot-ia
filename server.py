@@ -125,7 +125,7 @@ SUMMARY_SYSTEM_PROMPT = (
 # Achat de crédits : packs affichés, paiement en main propre contre un code prépayé
 CREDIT_PACKS = packs.parse_packs(os.environ.get("CREDIT_PACKS") or packs.DEFAULT_PACKS)
 PAYMENT_INSTRUCTIONS = (os.environ.get("PAYMENT_INSTRUCTIONS") or "").strip() or (
-    "Le paiement se fait en main propre. Donne la somme à l'administrateur du chatbot : il te remet "
+    "Le paiement se fait en main propre. Donne la somme à l'administrateur du chatbot\u00a0: il te remet "
     "un code à entrer ci-dessous, et les crédits arrivent tout de suite sur ton compte."
 )
 CODE_WINDOW_MINUTES = 15
