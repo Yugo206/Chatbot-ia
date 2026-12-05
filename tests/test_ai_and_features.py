@@ -188,12 +188,15 @@ def test_healthz_sans_base(browser, monkeypatch):
     ("connection refused", "starting"),
     ('FATAL: password authentication failed for user "postgres"', "misconfigured"),
     ("FATAL: Tenant or user not found", "misconfigured"),
+    ("FATAL:  (ENOTFOUND) tenant/user postgres.abcdefghijklmnopqrst not found", "misconfigured"),
 ])
 def test_health_distingue_reveil_et_mauvaise_config(browser, monkeypatch, error, state):
     monkeypatch.setattr(db, "ping", lambda: (_ for _ in ()).throw(db.DatabaseUnavailable(error)))
     r = browser().client.get("/health")
     assert r.status_code == 503
     assert r.get_json()["state"] == state and r.get_json()["message"]
+    if "tenant" in error.lower():
+        assert "pause" in r.get_json()["message"]
 
 
 # ============================================================ conversation

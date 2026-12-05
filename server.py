@@ -10,6 +10,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import threading
 import time
@@ -505,10 +506,14 @@ def healthz():
     return jsonify({"ok": True})
 
 
-_health = {"at": 0.0, "ready": False, "state": "starting"}
+_health = {"at": 0.0, "ready": False, "state": "starting", "cause": None}
 _health_lock = threading.Lock()
 _MISCONFIGURED_HINTS = ("password authentication failed", "tenant or user not found", "could not translate host name",
                         "does not exist", "no pg_hba.conf entry", "invalid dsn", "invalid connection option")
+# Le pooler Supabase ne connaît pas le projet : « Tenant or user not found » ou, selon la version,
+# « (ENOTFOUND) tenant/user postgres.xxxx not found ». Projet en pause ou supprimé, ou adresse incorrecte :
+# attendre ne sert à rien.
+_TENANT_NOT_FOUND = re.compile(r"tenant\s*(?:/|or)\s*user\b.*\bnot found|\(enotfound\)", re.DOTALL)
 
 
 @app.get("/health")
@@ -521,14 +526,23 @@ def health():
                 _health.update(ready=True, state="ok")
             except Exception as exc:  # noqa: BLE001 - on veut juste savoir si la base répond
                 text = str(exc).lower()
-                state = "misconfigured" if any(h in text for h in _MISCONFIGURED_HINTS) else "starting"
-                log.warning("Health check : base pas prête (%s) : %s", state, exc)
-                _health.update(ready=False, state=state)
+                if _TENANT_NOT_FOUND.search(text):
+                    state, cause = "misconfigured", "project_not_found"
+                elif any(h in text for h in _MISCONFIGURED_HINTS):
+                    state, cause = "misconfigured", "config"
+                else:
+                    state, cause = "starting", None
+                log.warning("Health check : base pas prête (%s) : %s", cause or state, exc)
+                _health.update(ready=False, state=state, cause=cause)
             _health["at"] = time.monotonic()
-        ready, state = _health["ready"], _health["state"]
+        ready, state, cause = _health["ready"], _health["state"], _health.get("cause")
     if ready:
         return jsonify({"ready": True, "state": "ok"})
-    if state == "misconfigured":
+    if cause == "project_not_found":
+        message = ("Le chatbot n'arrive pas à joindre sa base de données : Supabase ne trouve pas le projet. "
+                   "L'administrateur doit vérifier dans Supabase que le projet n'est pas en pause, "
+                   "puis recopier l'adresse de connexion (DATABASE_URL).")
+    elif state == "misconfigured":
         message = ("Le chatbot n'arrive pas à se connecter à sa base de données. "
                    "L'administrateur doit vérifier la configuration (DATABASE_URL).")
     else:

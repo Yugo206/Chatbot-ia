@@ -184,6 +184,7 @@
                         ui.phase("error");
                         ui.message(result.message);
                         ui.els.retry.hidden = false;
+                        ui.els.admin.hidden = false;
                         delay = 10000;
                     } else {
                         ui.phase("db");
