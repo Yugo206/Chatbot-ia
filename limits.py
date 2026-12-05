@@ -140,10 +140,15 @@ class ConversationStore:
         entry = {"id": message["id"], "role": message["role"], "content": message["content"]}
         if message.get("attachments"):
             entry["attachments"] = [dict(a) for a in message["attachments"]]
+        for key in ("kind", "image"):
+            if message.get(key):
+                entry[key] = message[key]
+        if message.get("sources"):
+            entry["sources"] = [dict(s) for s in message["sources"]]
         return entry
 
     def get(self, username):
-        """Messages visibles (copies) : id, role, content[, attachments]."""
+        """Messages visibles (copies) : id, role, content[, attachments, kind, image, sources]."""
         with self._lock:
             item = self._live(username, time.monotonic())
             return [self._public(m) for m in item["messages"]] if item else []
@@ -185,16 +190,21 @@ class ConversationStore:
 
     # ------------------------------------------------------------ écriture
 
-    def append(self, username, user_message, assistant_message, attachments=None, replace_from=None):
+    def append(self, username, user_message, assistant_message, attachments=None, replace_from=None,
+               user_extra=None, bot_extra=None):
         """Ajoute une question et sa réponse. Renvoie leurs identifiants (question, réponse).
 
         attachments : liste de {"name", "kind"} (les fichiers eux-mêmes ne sont jamais gardés).
         replace_from : identifiant d'une question modifiée ; elle et tout ce qui suit sont remplacés.
+        user_extra / bot_extra : champs en plus, par exemple {"kind": "image"} et {"image": id} pour une image
+        créée, ou {"sources": [...]} pour une réponse tirée d'internet.
         """
         user_entry = {"id": secrets.token_hex(6), "seq": next(_sequence), "role": "user", "content": user_message}
         if attachments:
             user_entry["attachments"] = [{"name": a["name"], "kind": a["kind"]} for a in attachments]
+        user_entry.update(user_extra or {})
         bot_entry = {"id": secrets.token_hex(6), "seq": next(_sequence), "role": "assistant", "content": assistant_message}
+        bot_entry.update(bot_extra or {})
         with self._lock:
             item = self._live(username, time.monotonic())
             if item is None:

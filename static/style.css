@@ -1173,3 +1173,125 @@ body.is-selecting .actions, body.is-selecting .user-actions, body.is-selecting .
     .print-note { margin: 0.4em 0 0; font-size: 9pt; font-style: italic; color: #92400e; }
     .print-footer { margin-top: 22px; padding-top: 8px; border-top: 1px solid #e5e7eb; font-size: 8.5pt; color: #6b7280; }
 }
+
+/* ---------- Outils du composeur : recherche internet, image ---------- */
+.composer-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 2px; }
+.tool-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.tool-toggle .icon { width: 16px; height: 16px; }
+.tool-toggle:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
+.tool-toggle[aria-pressed="true"] { color: var(--accent-2); border-color: var(--accent-border); background: var(--accent-soft); }
+.attach-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.composer.is-image-mode { border-color: var(--accent-border); }
+.msg-tag { align-self: flex-end; font-size: 0.74rem; font-weight: 600; color: var(--muted); }
+
+/* ---------- Réponses : sources, image créée, proposition de recherche ---------- */
+.content:empty { display: none; }
+.sources {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 0.86rem;
+}
+.sources-title { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.sources ol { margin: 4px 0 0; padding-left: 1.4em; }
+.sources li + li { margin-top: 3px; }
+.sources a { color: var(--accent-2); overflow-wrap: anywhere; }
+.source-host { margin-left: 6px; color: var(--faint); font-size: 0.78rem; }
+.gen-image { margin: 0; width: min(100%, 420px); }
+.gen-image a { display: block; }
+.gen-image img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+}
+.actions a.action { text-decoration: none; }
+.offer-card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+}
+.offer-card > .icon { width: 22px; height: 22px; color: var(--accent-2); grid-row: span 4; margin-top: 1px; }
+.offer-card p { margin: 0; grid-column: 2; }
+.offer-query { font-size: 0.86rem; color: var(--muted); overflow-wrap: anywhere; }
+.offer-note { font-size: 0.82rem; color: var(--muted); }
+.offer-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+/* ---------- Fenêtres : historique des crédits, mon compte ---------- */
+.dialog-card h3 { margin: 0; font-size: 1rem; }
+.dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.link-btn.left { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.link-btn .icon { width: 16px; height: 16px; }
+.history-section { display: grid; gap: 8px; }
+.history-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.history-table th, .history-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.history-table th { font-size: 0.76rem; color: var(--muted); font-weight: 700; }
+.history-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.history-table td.num { font-weight: 700; }
+.history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+}
+.history-delta { flex: none; font-weight: 800; font-variant-numeric: tabular-nums; }
+.history-delta.is-plus { color: var(--ok); }
+.history-delta.is-minus { color: var(--danger); }
+.account-section {
+    display: grid;
+    gap: 8px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+}
+.account-section label { font-size: 0.88rem; font-weight: 600; }
+.account-section input[type="password"], .account-section input[type="text"] { background: var(--surface); }
+.option-label { margin: 4px 0 0; font-size: 0.85rem; font-weight: 600; }
+.segmented { display: flex; flex-wrap: wrap; gap: 6px; }
+.segmented button {
+    flex: 1 1 auto;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 0.85rem;
+}
+.segmented button:hover { border-color: var(--accent-border); }
+.segmented button[aria-checked="true"] { background: var(--accent-grad); color: var(--on-accent); border-color: transparent; font-weight: 700; }
+.account-section label.check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.check input { width: auto; margin: 0; accent-color: var(--accent); }
+
+/* ---------- Page publique : sources ---------- */
+.share-messages .sources { max-width: 100%; }
+
+@media print {
+    .print-sources { margin: 0.2em 0 0; padding-left: 1.4em; font-size: 9pt; color: #374151; overflow-wrap: anywhere; }
+}

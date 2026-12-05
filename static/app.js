@@ -13,12 +13,14 @@
         menuInfo: $("menuInfo"), logoutBtn: $("logoutBtn"),
         menuCopyBtn: $("menuCopyBtn"), menuPrintBtn: $("menuPrintBtn"), menuShareBtn: $("menuShareBtn"),
         menuCreditsBtn: $("menuCreditsBtn"), menuLinksBtn: $("menuLinksBtn"), themeOptions: $("themeOptions"),
+        menuHistoryBtn: $("menuHistoryBtn"), menuAccountBtn: $("menuAccountBtn"),
         offlineBanner: $("offlineBanner"),
         chat: $("chat"), welcome: $("welcome"), welcomeTitle: $("welcomeTitle"), demoHelp: $("demoHelp"),
-        attachHelp: $("attachHelp"), messages: $("messages"), scrollDown: $("scrollDown"), dropOverlay: $("dropOverlay"),
+        attachHelp: $("attachHelp"), toolsHelp: $("toolsHelp"), messages: $("messages"), scrollDown: $("scrollDown"), dropOverlay: $("dropOverlay"),
         composer: $("composer"), input: $("msg"), sendBtn: $("sendBtn"), stopBtn: $("stopBtn"),
         attachBtn: $("attachBtn"), fileInput: $("fileInput"), attachTray: $("attachTray"), micBtn: $("micBtn"),
         editBanner: $("editBanner"), editBannerText: $("editBannerText"), editCancelBtn: $("editCancelBtn"),
+        composerTools: $("composerTools"), searchToggle: $("searchToggle"), imageToggle: $("imageToggle"),
         counter: $("counter"), composerHint: $("composerHint"), costHint: $("costHint"),
         composerMeta: document.querySelector(".composer-meta"),
         selectionBar: $("selectionBar"), selectionCount: $("selectionCount"), selectAllBtn: $("selectAllBtn"),
@@ -32,6 +34,14 @@
         creditsDialog: $("creditsDialog"), creditsBalance: $("creditsBalance"), packList: $("packList"),
         packHowto: $("packHowto"), paymentInfo: $("paymentInfo"), codeForm: $("codeForm"), codeInput: $("codeInput"),
         codeBtn: $("codeBtn"), codeMessage: $("codeMessage"), creditsCloseBtn: $("creditsCloseBtn"),
+        creditsRules: $("creditsRules"), creditsHistoryBtn: $("creditsHistoryBtn"),
+        historyDialog: $("historyDialog"), historySummary: $("historySummary"), historyDays: $("historyDays"),
+        historyLog: $("historyLog"), historyCreditsBtn: $("historyCreditsBtn"), historyCloseBtn: $("historyCloseBtn"),
+        accountDialog: $("accountDialog"), lengthOptions: $("lengthOptions"), toneOptions: $("toneOptions"),
+        passwordForm: $("passwordForm"), accountUsername: $("accountUsername"), currentPassword: $("currentPassword"),
+        newPassword: $("newPassword"), newPasswordHint: $("newPasswordHint"), confirmPassword: $("confirmPassword"),
+        showPasswords: $("showPasswords"), passwordMessage: $("passwordMessage"), passwordBtn: $("passwordBtn"),
+        accountCloseBtn: $("accountCloseBtn"),
         linksDialog: $("linksDialog"), linksList: $("linksList"), linksCloseBtn: $("linksCloseBtn"),
         toasts: $("toasts"), srStatus: $("srStatus"), printArea: $("printArea"),
     };
@@ -50,6 +60,12 @@
         packs: [],
         payment: "",
         share: { ttl_days: 30, max_links: 50 },
+        search: { enabled: false, offer: false, credits: 1 },
+        images: { enabled: false, credits: 5, ttl_days: 30 },
+        passwordMin: 10,
+        prefs: { length: "normal", tone: "tu" },
+        searchOn: false,     // bouton « Internet » activé
+        mode: "chat",        // "chat" ou "image" (bouton « Image »)
         edit: null,          // question en cours de modification : { row, id }
     };
 
@@ -194,10 +210,15 @@
         edit_unavailable: "Modification impossible",
         share_unavailable: "Lien impossible",
         share_limit: "Trop de liens",
+        search_disabled: "Recherche désactivée",
+        images_disabled: "Images désactivées",
+        image_refused: "Image refusée",
+        image_no_attachments: "Pas de pièce jointe pour une image",
     };
     const INFO_CODES = new Set(["user_rate_limited", "too_many_requests", "daily_limit", "queue_full", "queue_timeout",
         "busy_reply", "quota_exhausted", "not_enough_credits", "message_too_long", "conversation_too_long",
-        "server_starting", "db_unavailable", "attachment_expired", "too_many_attachments"]);
+        "server_starting", "db_unavailable", "attachment_expired", "too_many_attachments", "image_refused",
+        "image_no_attachments"]);
     const RETRYABLE_CODES = new Set(["network", "offline", "server_starting", "server_error", "db_unavailable",
         "user_rate_limited", "too_many_requests", "queue_full", "queue_timeout", "busy_reply", "ai_busy",
         "ai_timeout", "ai_unreachable", "ai_down", "ai_error", "interrupted"]);
@@ -276,6 +297,28 @@
         if (Array.isArray(data.packs)) state.packs = data.packs;
         if (typeof data.payment === "string") state.payment = data.payment;
         if (data.share) state.share = data.share;
+        if (data.search) state.search = data.search;
+        if (data.images) state.images = data.images;
+        if (typeof data.password_min === "number") state.passwordMin = data.password_min;
+        if (data.prefs) state.prefs = data.prefs;
+        els.searchToggle.hidden = !state.search.enabled;
+        els.searchToggle.title = `Chercher sur internet pour une réponse à jour (+${plural(state.search.credits, "crédit")})`;
+        els.imageToggle.hidden = !state.images.enabled;
+        els.imageToggle.title = `Créer une image à partir de ta description (${plural(state.images.credits, "crédit")})`;
+        els.composerTools.hidden = !state.search.enabled && !state.images.enabled;
+        const tools = [];
+        if (state.search.enabled) tools.push(`🌐 « Internet » pour une réponse à jour (+${plural(state.search.credits, "crédit")})`);
+        if (state.images.enabled) tools.push(`🎨 « Image » pour que l'IA dessine ce que tu décris (${plural(state.images.credits, "crédit")})`);
+        els.toolsHelp.textContent = tools.length ? `Sous la zone de saisie : ${tools.join(" · ")}.` : "";
+        els.toolsHelp.hidden = !tools.length;
+        const rules = ["1 question = 1 crédit. Une photo ou un document en ajoutent un peu (le coût s'affiche avant l'envoi)."];
+        if (state.search.enabled) rules.push(`La recherche sur internet ajoute ${plural(state.search.credits, "crédit")}.`);
+        if (state.images.enabled) rules.push(`Une image créée par l'IA coûte ${plural(state.images.credits, "crédit")}.`);
+        els.creditsRules.textContent = rules.join(" ");
+        els.newPasswordHint.textContent = `${state.passwordMin} caractères minimum. Astuce : une petite phrase facile à retenir.`;
+        if (!state.search.enabled) state.searchOn = false;
+        if (!state.images.enabled) state.mode = "chat";
+        updateMode();
         els.demoBadge.hidden = !state.demo;
         els.demoHelp.hidden = !state.demo;
         els.attachBtn.hidden = !state.attach.enabled;
@@ -304,6 +347,7 @@
 
     async function enterApp(data) {
         state.username = data.username;
+        if (data.prefs) state.prefs = data.prefs;
         els.userName.textContent = data.username;
         els.userInitial.textContent = (data.username || "?").charAt(0);
         els.menuInfo.textContent = state.demo
@@ -384,11 +428,46 @@
         const empty = n === 0;
         els.input.disabled = empty;
         els.micBtn.disabled = empty;
-        els.input.placeholder = empty
-            ? "Tu n'as plus de crédits : touche le compteur en haut pour recharger."
-            : "Pose ta question…";
+        updatePlaceholder();
         if (els.creditsDialog.open) updateBalance();
         updateCost();
+    }
+
+    function updatePlaceholder() {
+        els.input.placeholder = state.remaining === 0
+            ? "Tu n'as plus de crédits : touche le compteur en haut pour recharger."
+            : state.mode === "image" ? "Décris l'image à créer… (ex. : un phare au coucher du soleil, style aquarelle)"
+                : state.searchOn ? "Pose ta question : l'IA cherchera sur internet…" : "Pose ta question…";
+    }
+
+    // Boutons « Internet » et « Image » sous la zone de saisie (un seul à la fois)
+    function updateMode() {
+        const image = state.mode === "image";
+        els.searchToggle.setAttribute("aria-pressed", String(state.searchOn));
+        els.imageToggle.setAttribute("aria-pressed", String(image));
+        els.composer.classList.toggle("is-image-mode", image);
+        els.attachBtn.disabled = image;
+        els.attachBtn.title = image ? "Pas de pièce jointe pour créer une image"
+            : "Joindre des photos ou des fichiers (PDF, texte…)";
+        updatePlaceholder();
+        updateCost();
+    }
+
+    function setSearch(on) {
+        state.searchOn = Boolean(on) && state.search.enabled;
+        if (state.searchOn && state.mode === "image") state.mode = "chat";
+        updateMode();
+    }
+
+    function setImageMode(on) {
+        if (on && tray.length) {
+            toast("Retire d'abord tes pièces jointes : elles ne servent pas à créer une image.", "error", 5000);
+            return false;
+        }
+        state.mode = on && state.images.enabled ? "image" : "chat";
+        if (state.mode === "image") state.searchOn = false;
+        updateMode();
+        return true;
     }
 
     async function refreshQuota() {
@@ -511,9 +590,10 @@
         return list;
     }
 
-    function addUserMessage(text, attachments = [], id = null) {
+    function addUserMessage(text, attachments = [], id = null, kind = null) {
         const row = el("div", "msg user");
         const wrap = el("div", "user-wrap");
+        if (kind === "image") wrap.appendChild(el("span", "msg-tag", "🎨 Demande d'image"));
         if (attachments.length) wrap.appendChild(attachmentList(attachments));
         if (text) wrap.appendChild(el("div", "bubble", text));
         const actions = el("div", "user-actions");
@@ -528,7 +608,7 @@
         actions.append(edit, copy);
         wrap.appendChild(actions);
         row.appendChild(wrap);
-        rowInfo.set(row, { role: "user", text, attachments: attachments.map(({ name, kind }) => ({ name, kind })), id: null });
+        rowInfo.set(row, { role: "user", text, kind, attachments: attachments.map((a) => ({ name: a.name, kind: a.kind })), id: null });
         if (id) setRowId(row, id);
         els.messages.appendChild(row);
         updateWelcome();
@@ -589,6 +669,77 @@
             this.body.insertBefore(el("p", "notice-line", text), this.status);
         }
 
+        // Sources d'une réponse tirée d'internet (liens externes, ouverts dans un nouvel onglet)
+        setSources(sources) {
+            this.sources = (sources || []).filter((s) => s && typeof s.url === "string" && /^https?:\/\//i.test(s.url));
+            if (!this.sources.length) return;
+            const box = el("div", "sources");
+            box.appendChild(el("span", "sources-title", "Sources"));
+            const list = el("ol");
+            for (const src of this.sources) {
+                const li = el("li");
+                const a = el("a", "", src.title || hostOf(src.url));
+                a.href = src.url;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer nofollow";
+                li.append(a, el("span", "source-host", hostOf(src.url)));
+                list.appendChild(li);
+            }
+            box.appendChild(list);
+            this.body.insertBefore(box, this.status);
+        }
+
+        // Image créée par l'IA (visible seulement par son auteur)
+        setImage(url, prompt) {
+            this.image = { url, prompt };
+            const figure = el("figure", "gen-image");
+            const link = el("a");
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.title = "Ouvrir l'image en grand";
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = prompt ? `Image créée par l'IA : ${prompt}` : "Image créée par l'IA";
+            img.width = 1024;
+            img.height = 1024;
+            img.decoding = "async";
+            img.addEventListener("error", () => {
+                this.image.missing = true;
+                figure.replaceChildren(el("p", "notice-line",
+                    `Cette image n'est plus disponible : les images créées sont gardées ${plural(state.images.ttl_days, "jour")}.`));
+                if (this.imageActions) this.imageActions.hidden = true;
+            });
+            img.addEventListener("load", () => scrollToBottom());
+            link.appendChild(img);
+            figure.appendChild(link);
+            this.body.insertBefore(figure, this.status);
+        }
+
+        // L'IA demande la permission de chercher sur internet : l'utilisateur choisit
+        offer(data, onAccept, onDecline) {
+            this.offered = true;
+            this.clearStatus();
+            if (this.text) this.render();
+            const card = el("div", "offer-card");
+            card.setAttribute("role", "group");
+            card.setAttribute("aria-label", "Proposition de recherche sur internet");
+            card.append(icon("globe"), el("strong", "", "Je peux chercher sur internet pour te répondre"));
+            card.appendChild(el("p", "", data.reason || "Ta question demande des informations récentes."));
+            if (data.query) card.appendChild(el("p", "offer-query", `Recherche prévue : « ${data.query} »`));
+            card.appendChild(el("p", "offer-note", "Ta question n'a pas été décomptée. Tu choisis :"));
+            const actions = el("div", "offer-actions");
+            const yes = button(`Oui, chercher (+${plural(data.credits, "crédit")})`, "globe", "btn primary small");
+            const no = button("Non, réponds sans internet", null, "btn secondary small");
+            yes.addEventListener("click", onAccept);
+            no.addEventListener("click", onDecline);
+            actions.append(yes, no);
+            card.appendChild(actions);
+            this.body.insertBefore(card, this.status);
+            scrollToBottom();
+            announce("L'IA propose une recherche sur internet. Choisis oui ou non.");
+        }
+
         // Cette réponse et la question juste avant (préselectionnées pour imprimer / partager)
         exchangeRows() {
             const prev = this.root.previousElementSibling;
@@ -599,10 +750,23 @@
             this.clearStatus();
             this.render();
             const actions = el("div", "actions");
+            if (this.image) {
+                const download = linkAction("Télécharger", "download", `${this.image.url}?download=1`);
+                download.setAttribute("download", "");
+                download.title = "Enregistrer l'image sur ton appareil";
+                const open = linkAction("Ouvrir en grand", "external", this.image.url);
+                open.target = "_blank";
+                open.rel = "noopener";
+                actions.append(download, open);
+                actions.hidden = Boolean(this.image.missing);
+                this.imageActions = actions;
+                this.body.appendChild(actions);
+                return;
+            }
             const copy = button("Copier", "copy");
             copy.title = "Copier cette réponse";
             copy.addEventListener("click", async () => {
-                const ok = await copyText(this.text);
+                const ok = await copyText(this.text + sourcesText(this.sources));
                 toast(ok ? "Réponse copiée !" : "Impossible de copier automatiquement. Sélectionne le texte à la main.", ok ? "ok" : "error");
             });
             const print = button("Imprimer", "print");
@@ -641,6 +805,23 @@
             scrollToBottom();
             announce(`${ERROR_TITLES[err.code] || "Erreur"} : ${err.message}`);
         }
+    }
+
+    function hostOf(url) {
+        try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return url; }
+    }
+
+    function sourcesText(sources) {
+        if (!sources || !sources.length) return "";
+        return "\n\nSources :\n" + sources.map((s) => `- ${s.title || hostOf(s.url)} : ${s.url}`).join("\n");
+    }
+
+    function linkAction(label, iconName, href) {
+        const a = el("a", "action");
+        a.href = href;
+        a.appendChild(icon(iconName));
+        a.appendChild(document.createTextNode(label));
+        return a;
     }
 
     function errorCard(err, onRetry) {
@@ -697,12 +878,16 @@
     }
 
     function restoreConversation(conv) {
+        let prompt = "";
         for (const m of conv.messages || []) {
             if (m.role === "user") {
-                addUserMessage(m.content, m.attachments || [], m.id);
+                addUserMessage(m.content, m.attachments || [], m.id, m.kind || null);
+                prompt = m.content;
             } else if (m.role === "assistant") {
                 const bot = new BotMessage();
                 bot.text = m.content;
+                if (m.image) bot.setImage(`/images/${encodeURIComponent(m.image)}`, prompt);
+                if (m.sources) bot.setSources(m.sources);
                 bot.finish();
                 setRowId(bot.root, m.id);
             }
@@ -727,8 +912,11 @@
         if (!info || !info.id) return;
         if (selection.active) endSelection();
         cancelEdit({ clear: false, focus: false });
-        state.edit = { row, id: info.id };
+        state.edit = { row, id: info.id, prevMode: state.mode };
         row.classList.add("is-editing");
+        // Une demande d'image se modifie en demande d'image (le serveur le garantit aussi)
+        if (info.kind === "image") setImageMode(true);
+        else if (state.mode === "image") setImageMode(false);
         const after = rowsFrom(row).filter((r) => r !== row && rowInfo.has(r)).length;
         els.editBannerText.textContent = `Tu modifies ta question : ${after > 1
             ? `sa réponse et les ${after - 1} message${after > 2 ? "s" : ""} suivant${after > 2 ? "s" : ""} seront remplacés`
@@ -745,7 +933,9 @@
     function cancelEdit({ clear = true, focus = true } = {}) {
         if (!state.edit) return;
         state.edit.row.classList.remove("is-editing");
+        const { prevMode } = state.edit;
         state.edit = null;
+        if (prevMode !== state.mode) setImageMode(prevMode === "image");   // retour au mode d'avant la modification
         els.editBanner.hidden = true;
         if (clear) {
             els.input.value = "";
@@ -777,6 +967,10 @@
 
     function addFiles(fileList) {
         if (!state.attach.enabled) return;
+        if (state.mode === "image") {
+            toast("Pas de pièce jointe pour créer une image. Désactive « Image » pour joindre des fichiers.", "error", 5000);
+            return;
+        }
         if (state.remaining === 0) {
             toast("Tu n'as plus de crédits : impossible d'ajouter des pièces jointes.", "error", 5000);
             return;
@@ -876,7 +1070,8 @@
     }
 
     function messageCost() {
-        let cost = state.credits.message;
+        if (state.mode === "image") return { cost: state.images.credits, pending: false };
+        let cost = state.credits.message + (state.searchOn ? state.search.credits : 0);
         let pending = false;
         for (const item of tray) {
             if (item.status === "ready") cost += item.credits;
@@ -890,15 +1085,18 @@
 
     function updateCost() {
         const active = tray.filter((i) => i.status !== "error");
-        if (!active.length) {
+        if (!active.length && !state.searchOn && state.mode !== "image") {
             els.costHint.hidden = true;
             els.composerHint.hidden = false;
         } else {
             const { cost, pending } = messageCost();
             const tooExpensive = state.remaining !== null && cost > state.remaining;
+            const what = state.mode === "image" ? "🎨 Création d'image" : state.searchOn ? "🌐 Avec recherche internet" : "Coût de ce message";
+            const fix = state.mode === "image" ? "Recharge tes crédits." : active.length ? "Retire une pièce jointe."
+                : "Désactive « Internet » ou recharge tes crédits.";
             els.costHint.textContent = tooExpensive
-                ? `Ce message coûte ${plural(cost, "crédit")}, il t'en reste ${state.remaining}. Retire une pièce jointe.`
-                : `Coût de ce message : ${plural(cost, "crédit")}${pending ? " (estimation)" : ""}`;
+                ? `${what} : ${plural(cost, "crédit")}, il t'en reste ${state.remaining}. ${fix}`
+                : `${what} : ${plural(cost, "crédit")}${pending ? " (estimation)" : ""}`;
             els.costHint.classList.toggle("is-over", tooExpensive);
             els.costHint.hidden = false;
             els.composerHint.hidden = true;
@@ -945,8 +1143,12 @@
         text = text.trim();
         let files, userRow;
         let editing = null;      // { row, id, replaced: [lignes remplacées] }
+        let mode = state.mode;
+        let search = state.searchOn ? "on" : "auto";
         if (retry) {
             ({ files, row: userRow } = retry);
+            mode = retry.mode || mode;
+            search = retry.search || search;
         } else {
             if (tray.some((i) => i.status === "uploading")) {
                 toast("Patiente une seconde : une pièce jointe est encore en cours d'envoi.");
@@ -955,17 +1157,24 @@
             files = tray.filter((i) => i.status === "ready")
                 .map(({ id, name, kind, preview, credits }) => ({ id, name, kind, preview, credits }));
             if (!text && !files.length) return;
+            if (mode === "image" && !text) {
+                toast("Décris l'image que tu veux créer.", "error");
+                return;
+            }
             if (text.length > state.maxChars) {
                 toast(`Ton message fait ${text.length} caractères : la limite est de ${state.maxChars}.`, "error", 5000);
                 return;
             }
-            const cost = state.credits.message + files.reduce((sum, f) => sum + f.credits, 0);
+            const cost = mode === "image" ? state.images.credits
+                : state.credits.message + files.reduce((sum, f) => sum + f.credits, 0) + (search === "on" ? state.search.credits : 0);
             if (state.remaining === 0) {
                 toast("Tu n'as plus de crédits : touche le compteur en haut pour recharger.", "error", 5000);
                 return;
             }
             if (state.remaining !== null && cost > state.remaining) {
-                toast(`Ce message coûte ${plural(cost, "crédit")} mais il ne t'en reste que ${state.remaining}. Retire une pièce jointe.`, "error", 6000);
+                toast(`Ce message coûte ${plural(cost, "crédit")} mais il ne t'en reste que ${state.remaining}. `
+                    + (mode === "image" ? "Recharge tes crédits pour créer une image."
+                        : files.length ? "Retire une pièce jointe." : "Désactive « Internet » ou recharge tes crédits."), "error", 6000);
                 return;
             }
             if (state.edit) {
@@ -982,7 +1191,7 @@
                 cancelEdit({ clear: false, focus: false });
                 for (const r of editing.replaced) r.classList.add("is-replaced");
             }
-            userRow = addUserMessage(text, files);
+            userRow = addUserMessage(text, files, null, mode === "image" ? "image" : null);
             els.input.value = "";
             autoResize();
             // Les pièces jointes partent avec ce message : on vide le plateau (les aperçus restent affichés)
@@ -999,7 +1208,13 @@
         let finished = false;
         const again = () => {
             bot.root.remove();
-            send(text, { files, row: userRow });
+            send(text, { files, row: userRow, mode, search });
+        };
+        // Réponse à une proposition de recherche : la même question repart, avec ou sans internet
+        const answerOffer = (choice) => () => {
+            if (state.busy) return;
+            bot.root.remove();
+            send(text, { files, row: userRow, mode: "chat", search: choice });
         };
         // Modification ratée ou arrêtée : rien n'a changé sur le serveur, on remet tout comme avant
         const rollbackEdit = (message) => {
@@ -1017,7 +1232,8 @@
         const handle = (data) => {
             switch (data.type) {
             case "start":
-                bot.setStatus(files.length ? "Lecture des pièces jointes..." : "Connexion à l'IA...");
+                bot.setStatus(mode === "image" ? "Préparation de ton image..."
+                    : files.length ? "Lecture des pièces jointes..." : "Connexion à l'IA...");
                 break;
             case "queue":
                 phase = "queue";
@@ -1034,7 +1250,24 @@
                 break;
             case "generating":
                 phase = "generating";
-                bot.setStatus(files.length ? "L'IA regarde tes pièces jointes..." : "L'IA réfléchit...");
+                bot.setStatus(search === "on" ? "L'IA prépare sa recherche sur internet..."
+                    : files.length ? "L'IA regarde tes pièces jointes..." : "L'IA réfléchit...");
+                break;
+            case "searching":
+                bot.setStatus("Recherche sur internet...");
+                break;
+            case "drawing":
+                phase = "drawing";
+                bot.setStatus("L'IA dessine ton image... (cela peut prendre jusqu'à une minute)");
+                break;
+            case "image":
+                bot.clearStatus();
+                bot.setImage(data.url, text);
+                break;
+            case "search_offer":
+                finished = true;
+                bot.offer(data, answerOffer("on"), answerOffer("off"));
+                setQuota(data.messages_restants);
                 break;
             case "token":
                 phase = "generating";
@@ -1051,13 +1284,14 @@
                     else for (const r of editing.replaced) r.classList.remove("is-replaced");
                     editing = null;
                 }
+                if (data.sources) bot.setSources(data.sources);
                 bot.finish();
                 if (data.ids) {
                     setRowId(userRow, data.ids.user);
                     setRowId(bot.root, data.ids.assistant);
                 }
                 setQuota(data.messages_restants);
-                announce("Réponse terminée.");
+                announce(bot.image ? "Image créée." : "Réponse terminée.");
                 break;
             case "error":
                 finished = true;
@@ -1076,7 +1310,8 @@
         };
 
         try {
-            const body = { message: text, attachments: files.map((f) => f.id) };
+            const body = { message: text, attachments: files.map((f) => f.id), mode };
+            if (mode !== "image") body.search = search;
             if (editing) body.edit = editing.id;
             const { res } = await api("/stream", { method: "POST", body, signal: controller.signal });
             // Lecture du flux avec un tampon : un événement coupé en deux par le réseau est recollé, pas perdu
@@ -1117,6 +1352,10 @@
                 if (bot.text) {
                     bot.finish();
                     bot.notice("Tu as arrêté la réponse.");
+                } else if (phase === "drawing") {
+                    bot.root.remove();
+                    toast("L'IA avait déjà commencé l'image : ses crédits sont décomptés et elle apparaîtra dans ta "
+                        + "conversation dès qu'elle sera prête (recharge la page dans une minute).", "info", 9000);
                 } else if (phase === "generating") {
                     bot.root.remove();
                     toast("Réponse arrêtée.");
@@ -1171,7 +1410,8 @@
         const info = rowInfo.get(row);
         if (info.role === "user") return { role: "user", text: info.text, attachments: info.attachments, notices: [], id: info.id };
         const bot = info.bot;
-        return { role: "assistant", text: bot.text, notices: bot.notices, failed: bot.failed, attachments: [], id: bot.id };
+        return { role: "assistant", text: bot.text, notices: bot.notices, failed: bot.failed, attachments: [], id: bot.id,
+            sources: bot.sources || [] };
     }
 
     function selectedItems() {
@@ -1299,7 +1539,7 @@
             const who = it.role === "user" ? "Toi" : "Chatbot Pro";
             const lines = [markdown ? `**${who} :**` : `${who} :`];
             if (it.attachments.length) lines.push(`(Pièces jointes : ${it.attachments.map((a) => a.name).join(", ")})`);
-            if (it.text) lines.push(it.text);
+            if (it.text) lines.push(it.text + sourcesText(it.sources));
             for (const n of it.notices) lines.push(`(${n})`);
             blocks.push(lines.join("\n"));
         }
@@ -1499,6 +1739,202 @@
     els.quota.addEventListener("click", openCredits);
     els.menuCreditsBtn.addEventListener("click", openCredits);
 
+    // =================================================================== historique des crédits
+
+    const dayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+    const CREDIT_REASONS = { code: "Code prépayé", creation: "Crédits de départ" };
+
+    function localDay(iso) {
+        const [y, m, d] = iso.split("-").map(Number);
+        return new Date(y, m - 1, d);
+    }
+
+    function usageDetail(day) {
+        const parts = [plural(day.messages, "demande")];
+        if (day.searches) parts.push(`dont ${day.searches} avec internet`);
+        if (day.images) parts.push(`${plural(day.images, "image")}`);
+        return parts.join(" · ");
+    }
+
+    function renderHistory(data) {
+        els.historySummary.textContent = `Il te reste ${plural(data.messages_restants, "crédit")}. `
+            + (data.total_30d ? `Tu en as utilisé ${data.total_30d.toLocaleString("fr-FR")} ces 30 derniers jours.`
+                : "Aucun crédit utilisé ces 30 derniers jours.");
+        if (data.days.length) {
+            const table = el("table", "history-table");
+            const head = el("tr");
+            head.append(el("th", "", "Jour"), el("th", "num", "Crédits"), el("th", "", "Détail"));
+            const thead = el("thead");
+            thead.appendChild(head);
+            const tbody = el("tbody");
+            for (const day of data.days) {
+                const tr = el("tr");
+                tr.append(el("td", "", dayFormat.format(localDay(day.day))), el("td", "num", String(day.credits)),
+                    el("td", "muted", usageDetail(day)));
+                tbody.appendChild(tr);
+            }
+            table.append(thead, tbody);
+            els.historyDays.replaceChildren(table);
+        } else {
+            els.historyDays.replaceChildren(el("p", "muted small", "Rien pour l'instant."));
+        }
+        els.historyLog.replaceChildren();
+        if (!data.log.length) {
+            els.historyLog.appendChild(el("li", "links-empty muted", "Aucun ajout de crédits pour l'instant."));
+        }
+        for (const entry of data.log) {
+            const li = el("li", "history-item");
+            let label = CREDIT_REASONS[entry.reason]
+                || (entry.reason === "admin" ? (entry.delta > 0 ? "Ajout par l'administrateur" : "Retrait par l'administrateur") : entry.reason);
+            const pack = entry.reason === "code" && entry.detail ? /\(([^)]+)\)\s*$/.exec(entry.detail) : null;
+            if (pack) label += ` · pack ${pack[1]}`;
+            const info = el("div", "link-info");
+            info.append(el("strong", "", label), el("small", "muted", shortDate.format(new Date(entry.created_at))));
+            const delta = el("span", "history-delta " + (entry.delta > 0 ? "is-plus" : "is-minus"),
+                `${entry.delta > 0 ? "+" : "−"}${plural(Math.abs(entry.delta), "crédit")}`);
+            li.append(info, delta);
+            els.historyLog.appendChild(li);
+        }
+    }
+
+    async function openHistory() {
+        closeMenu();
+        hideDialog(els.creditsDialog);
+        els.historySummary.textContent = "Chargement…";
+        els.historyDays.replaceChildren();
+        els.historyLog.replaceChildren();
+        showDialog(els.historyDialog);
+        try {
+            const { data } = await api("/credits/history");
+            setQuota(data.messages_restants);
+            renderHistory(data);
+        } catch (err) {
+            if (err.code === "session_expired") {
+                hideDialog(els.historyDialog);
+                return showLogin(err.message);
+            }
+            els.historySummary.textContent = err.message;
+        }
+    }
+
+    els.menuHistoryBtn.addEventListener("click", openHistory);
+    els.creditsHistoryBtn.addEventListener("click", openHistory);
+    els.historyCloseBtn.addEventListener("click", () => hideDialog(els.historyDialog));
+    els.historyCreditsBtn.addEventListener("click", () => {
+        hideDialog(els.historyDialog);
+        openCredits();
+    });
+
+    // =================================================================== mon compte : style et mot de passe
+
+    function renderPrefs() {
+        for (const b of els.lengthOptions.querySelectorAll("[data-length]")) {
+            b.setAttribute("aria-checked", String(b.dataset.length === state.prefs.length));
+        }
+        for (const b of els.toneOptions.querySelectorAll("[data-tone]")) {
+            b.setAttribute("aria-checked", String(b.dataset.tone === state.prefs.tone));
+        }
+    }
+
+    async function savePref(key, value) {
+        if (state.prefs[key] === value) return;
+        const before = { ...state.prefs };
+        state.prefs = { ...state.prefs, [key]: value };
+        renderPrefs();
+        try {
+            const { data } = await api("/account/style", { method: "POST", body: { [key]: value } });
+            state.prefs = data.prefs;
+            renderPrefs();
+            toast("Style enregistré : il s'applique dès ta prochaine question.", "ok");
+        } catch (err) {
+            state.prefs = before;
+            renderPrefs();
+            if (err.code === "session_expired") {
+                hideDialog(els.accountDialog);
+                return showLogin(err.message);
+            }
+            toast(err.message, "error", 6000);
+        }
+    }
+
+    function showPasswordMessage(text, kind) {
+        els.passwordMessage.textContent = text;
+        els.passwordMessage.className = "field-hint " + (kind === "ok" ? "ok" : "warn");
+        els.passwordMessage.hidden = false;
+    }
+
+    function openAccount() {
+        closeMenu();
+        renderPrefs();
+        els.accountUsername.value = state.username;
+        els.passwordForm.reset();
+        els.accountUsername.value = state.username;
+        els.passwordMessage.hidden = true;
+        setPasswordsVisible(false);
+        showDialog(els.accountDialog);
+        const checked = els.lengthOptions.querySelector("[aria-checked='true']");
+        if (checked) checked.focus();
+    }
+
+    function setPasswordsVisible(on) {
+        els.showPasswords.checked = on;
+        for (const input of [els.currentPassword, els.newPassword, els.confirmPassword]) input.type = on ? "text" : "password";
+    }
+
+    els.lengthOptions.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-length]");
+        if (b) savePref("length", b.dataset.length);
+    });
+    els.toneOptions.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-tone]");
+        if (b) savePref("tone", b.dataset.tone);
+    });
+    els.showPasswords.addEventListener("change", () => setPasswordsVisible(els.showPasswords.checked));
+
+    els.passwordForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const current = els.currentPassword.value;
+        const next = els.newPassword.value;
+        if (!current.trim() || !next.trim()) {
+            showPasswordMessage("Remplis ton mot de passe actuel et le nouveau.", "error");
+            (current.trim() ? els.newPassword : els.currentPassword).focus();
+            return;
+        }
+        if (next.trim().length < state.passwordMin) {
+            showPasswordMessage(`Le nouveau mot de passe est trop court : ${state.passwordMin} caractères minimum.`, "error");
+            els.newPassword.focus();
+            return;
+        }
+        if (next !== els.confirmPassword.value) {
+            showPasswordMessage("Les deux nouveaux mots de passe ne sont pas identiques. Retape-les.", "error");
+            els.confirmPassword.focus();
+            return;
+        }
+        els.passwordBtn.disabled = true;
+        els.passwordBtn.textContent = "Enregistrement…";
+        try {
+            await api("/account/password", { method: "POST", body: { current, new: next } });
+            els.passwordForm.reset();
+            els.accountUsername.value = state.username;
+            setPasswordsVisible(false);
+            showPasswordMessage("Mot de passe changé ! Tes autres appareils devront se reconnecter.", "ok");
+            toast("Mot de passe changé.", "ok");
+        } catch (err) {
+            if (err.code === "session_expired") {
+                hideDialog(els.accountDialog);
+                return showLogin(err.message);
+            }
+            showPasswordMessage(err.message, "error");
+            if (err.code === "wrong_password") els.currentPassword.select();
+            else if (err.code === "weak_password") els.newPassword.focus();
+        } finally {
+            els.passwordBtn.disabled = false;
+            els.passwordBtn.textContent = "Changer mon mot de passe";
+        }
+    });
+    els.menuAccountBtn.addEventListener("click", openAccount);
+    els.accountCloseBtn.addEventListener("click", () => hideDialog(els.accountDialog));
+
     // =================================================================== mes liens publics
 
     function renderLinks(shares) {
@@ -1566,7 +2002,7 @@
     els.linksCloseBtn.addEventListener("click", () => hideDialog(els.linksDialog));
 
     // Clic à côté d'une fenêtre : on la ferme
-    for (const dialog of [els.shareDialog, els.creditsDialog, els.linksDialog]) {
+    for (const dialog of [els.shareDialog, els.creditsDialog, els.linksDialog, els.historyDialog, els.accountDialog]) {
         dialog.addEventListener("click", (e) => { if (e.target === dialog) hideDialog(dialog); });
     }
 
@@ -1747,6 +2183,11 @@
                 if (a.textContent.trim().replace(/\/$/, "") !== a.href.replace(/\/$/, "")) a.classList.add("print-url");
             });
         }
+        if (item.sources && item.sources.length) {
+            const list = el("ol", "print-sources");
+            for (const src of item.sources) list.appendChild(el("li", "", `${src.title || hostOf(src.url)} — ${src.url}`));
+            box.append(el("p", "print-label", "Sources"), list);
+        }
         for (const text of item.notices) box.appendChild(el("p", "print-note", text));
         if (item.failed) box.appendChild(el("p", "print-note", "Réponse incomplète : elle a été interrompue par une erreur."));
         else if (!item.text) box.appendChild(el("p", "print-note", "Réponse en cours d'écriture au moment de l'impression."));
@@ -1876,6 +2317,22 @@
         updateCounter();
     });
     els.stopBtn.addEventListener("click", abortCurrent);
+    els.searchToggle.addEventListener("click", () => {
+        setSearch(!state.searchOn);
+        toast(state.searchOn ? `🌐 Recherche internet activée : +${plural(state.search.credits, "crédit")} par question.`
+            : "Recherche internet désactivée." + (state.search.offer ? " L'IA te la proposera si elle en a besoin." : ""));
+        els.input.focus();
+    });
+    els.imageToggle.addEventListener("click", () => {
+        if (state.edit && rowInfo.get(state.edit.row).kind === "image") {
+            toast("Tu modifies une demande d'image : elle reste une demande d'image.");
+            return;
+        }
+        if (setImageMode(state.mode !== "image") && state.mode === "image") {
+            toast(`🎨 Mode image : décris ce que tu veux voir (${plural(state.images.credits, "crédit")} par image).`);
+        }
+        els.input.focus();
+    });
     els.editCancelBtn.addEventListener("click", () => cancelEdit());
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {

@@ -9,7 +9,7 @@ Exemples :
   python manage.py add-credits alice 20      # en ajoute 20 à ce qu'il reste
   python manage.py list-users
   python manage.py usage                   # consommation récente et coût estimé
-  python manage.py cleanup                 # supprime les vieux journaux et les liens expirés
+  python manage.py cleanup                 # supprime les vieux journaux, les liens et les images expirés
   python manage.py create-admin gerant-7f3k  # compte d'administration (page /admin)
   python manage.py generate-codes classique --count 5   # codes prépayés à remettre contre paiement
 """
@@ -136,20 +136,27 @@ def cmd_usage(_args):
         cur.execute("SELECT count(*) FROM login_failures WHERE created_at > now() - interval '24 hours'")
         failures = cur.fetchone()[0]
         cur.execute(
-            """SELECT day, coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0)
+            """SELECT day, coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
+                      coalesce(sum(web_searches), 0), coalesce(sum(images), 0)
                FROM usage_log WHERE day > current_date - 30 GROUP BY day ORDER BY day"""
         )
         tokens = cur.fetchall()
-    price_in = float(os.environ.get("AI_PRICE_INPUT_PER_M", "0.10"))
-    price_out = float(os.environ.get("AI_PRICE_OUTPUT_PER_M", "0.50"))
+    price_in = float(os.environ.get("AI_PRICE_INPUT_PER_M") or "0.10")
+    price_out = float(os.environ.get("AI_PRICE_OUTPUT_PER_M") or "0.50")
+    price_search = float(os.environ.get("AI_PRICE_WEB_SEARCH") or "0.01")
+    price_image = float(os.environ.get("AI_PRICE_IMAGE") or "0.043")
     print("Crédits consommés par jour (7 derniers jours) :")
     for day, count in days:
         print(f"  {day}  {count}")
     total_in = sum(t[1] for t in tokens)
     total_out = sum(t[2] for t in tokens)
-    cost = total_in / 1e6 * price_in + total_out / 1e6 * price_out
-    print(f"Tokens sur 30 jours : {total_in} en entrée, {total_out} en sortie "
-          f"-> coût estimé {cost:.4f} $ (tarifs {price_in} $ / {price_out} $ par million, à vérifier chez OpenAI)")
+    searches = sum(t[3] for t in tokens)
+    images = sum(t[4] for t in tokens)
+    cost = total_in / 1e6 * price_in + total_out / 1e6 * price_out + searches * price_search + images * price_image
+    print(f"Sur 30 jours : {total_in} tokens en entrée, {total_out} en sortie, {searches} recherches internet, "
+          f"{images} images -> coût estimé {cost:.4f} $")
+    print(f"  (tarifs : {price_in} $ / {price_out} $ par million de tokens, {price_search} $ par recherche, "
+          f"{price_image} $ par image ; à vérifier chez OpenAI)")
     print("Plus gros consommateurs (24 h) :")
     for username, count, credits in top:
         print(f"  {username:<30} {count} messages, {credits} crédits")
@@ -164,7 +171,9 @@ def cmd_cleanup(args):
         usage = cur.rowcount
         cur.execute("DELETE FROM daily_usage WHERE day < current_date - %s", (args.days,))
     shares = db.purge_expired_shares()
-    print(f"Supprimé : {failures} échecs de connexion, {usage} lignes d'utilisation, {shares} liens publics expirés.")
+    images = db.purge_expired_images()
+    print(f"Supprimé : {failures} échecs de connexion, {usage} lignes d'utilisation, {shares} liens publics expirés, "
+          f"{images} images expirées.")
 
 
 # ---------------------------------------------------------------- administrateurs
@@ -266,7 +275,7 @@ def main():
     sub.add_parser("list-users", help="liste les comptes").set_defaults(func=cmd_list_users)
     sub.add_parser("usage", help="consommation récente").set_defaults(func=cmd_usage)
 
-    p = sub.add_parser("cleanup", help="supprime les vieux journaux et les liens publics expirés")
+    p = sub.add_parser("cleanup", help="supprime les vieux journaux, les liens publics et les images expirés")
     p.add_argument("--days", type=int, default=90)
     p.set_defaults(func=cmd_cleanup)
 

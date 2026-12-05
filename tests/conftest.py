@@ -38,7 +38,7 @@ PASSWORDS = {"alice": "alice-mot-de-passe", "bob": "bob-ancien-mdp", "carol": "c
 def clean_state(monkeypatch):
     with db.transaction() as cur:
         cur.execute("DROP TABLE IF EXISTS users, login_failures, usage_log, daily_usage, "
-                    "admins, credit_codes, credit_log, shares")
+                    "admins, credit_codes, credit_log, shares, generated_images")
         # Table "à l'ancienne" : colonne courte et mots de passe en clair, comme avant la correction
         cur.execute("CREATE TABLE users (username VARCHAR(50), mdp VARCHAR(50), message_restant INTEGER)")
     db._schema_ready = False

@@ -65,7 +65,7 @@ async function ask(page, text) {
         const bots = document.querySelectorAll(".msg.bot");
         if (bots.length <= n) return false;
         const last = bots[bots.length - 1];
-        return last.querySelector(".actions, .error-card") !== null;
+        return last.querySelector(".actions, .error-card, .offer-card") !== null;
     }, before, { timeout: 20000 });
     await idle(page);
     return page.locator(".msg.bot").last();
@@ -612,6 +612,135 @@ try {
     await page.locator(".attach-chip .attach-remove").first().click();
     await page.fill("#msg", "");
     manage("set-credits", USER, "50");
+
+    // ------------------------------------------------------------ recherche sur internet (+1 crédit, avec accord)
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    const lastBotDone = () => page.waitForFunction(() => {
+        const bots = document.querySelectorAll(".msg.bot");
+        return bots.length && bots[bots.length - 1].querySelector(".actions, .error-card");
+    }, null, { timeout: 20000 }).then(() => idle(page));
+    let balance = await credits(page);
+    const offered = await ask(page, "Le prix du pain aujourd'hui #internet");
+    check("recherche : l'IA demande d'abord la permission, sans rien décompter", await offered.locator(".offer-card").count() === 1
+        && await credits(page) === balance && (await offered.locator(".offer-card").innerText()).includes("+1 crédit"));
+    await shot(page, "14-proposition-recherche");
+    await offered.locator(".offer-card button:has-text('Oui')").click();
+    await lastBotDone();
+    const searched = page.locator(".msg.bot").last();
+    check("recherche acceptée : réponse avec ses sources, 2 crédits", await searched.locator(".sources li").count() === 2
+        && balance - await credits(page) === 2 && await page.locator(".offer-card").count() === 0);
+    const sourceLink = searched.locator(".sources a").first();
+    check("recherche : les sources s'ouvrent dans un nouvel onglet, sans fuite d'adresse",
+        await sourceLink.getAttribute("target") === "_blank" && await sourceLink.getAttribute("rel") === "noopener noreferrer nofollow");
+    await shot(page, "14b-sources");
+    balance = await credits(page);
+    const offered2 = await ask(page, "La météo de demain #internet");
+    await offered2.locator(".offer-card button:has-text('Non')").click();
+    await lastBotDone();
+    check("recherche refusée : réponse sans internet, 1 crédit", balance - await credits(page) === 1
+        && await page.locator(".msg.bot").last().locator(".sources").count() === 0);
+    await page.click("#searchToggle");
+    check("bouton Internet : activé, le coût s'affiche avant l'envoi", await page.getAttribute("#searchToggle", "aria-pressed") === "true"
+        && (await page.textContent("#costHint")).includes("2 crédits"));
+    balance = await credits(page);
+    const direct = await ask(page, "Les actualités du jour");
+    check("bouton Internet : recherche directe, sans question, 2 crédits", await direct.locator(".sources li").count() === 2
+        && balance - await credits(page) === 2);
+    await page.click("#searchToggle");
+    check("bouton Internet : se désactive", await page.getAttribute("#searchToggle", "aria-pressed") === "false" && await page.isHidden("#costHint"));
+
+    // ------------------------------------------------------------ images créées par l'IA (5 crédits)
+    await page.click("#imageToggle");
+    check("bouton Image : coût affiché, pièces jointes désactivées", await page.getAttribute("#imageToggle", "aria-pressed") === "true"
+        && (await page.textContent("#costHint")).includes("5 crédits") && await page.isDisabled("#attachBtn"));
+    balance = await credits(page);
+    const drawn = await ask(page, "Un phare au coucher du soleil, style aquarelle");
+    const drawnWidth = await drawn.locator(".gen-image img").evaluate((img) => (img.complete ? img.naturalWidth
+        : new Promise((resolve) => { img.onload = () => resolve(img.naturalWidth); img.onerror = () => resolve(0); })));
+    check("image : créée et affichée, 5 crédits", drawnWidth > 0 && balance - await credits(page) === 5, `largeur ${drawnWidth}`);
+    check("image : bouton Télécharger + question marquée « Demande d'image »",
+        (await drawn.locator("a:has-text('Télécharger')").getAttribute("href")).endsWith("?download=1")
+        && await page.locator(".msg.user").last().locator(".msg-tag").count() === 1);
+    await shot(page, "15-image");
+    balance = await credits(page);
+    const refusedImage = await ask(page, "Un dragon #erreur-image");
+    check("image refusée par le filtre : explication claire, rien décompté",
+        (await refusedImage.locator(".error-card strong").textContent()) === "Image refusée" && await credits(page) === balance);
+    await page.click("#imageToggle");
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    await page.waitForSelector(".gen-image img");
+    check("image : toujours là après rechargement", await page.locator(".gen-image img").evaluate((img) => (img.complete ? img.naturalWidth > 0
+        : new Promise((resolve) => { img.onload = () => resolve(true); img.onerror = () => resolve(false); }))));
+
+    // ------------------------------------------------------------ historique de ses crédits
+    await page.click("#userBtn");
+    await page.click("#menuHistoryBtn");
+    await page.waitForSelector("#historyDays table");
+    const today = await page.locator("#historyDays tbody tr").first().innerText();
+    check("historique : consommation du jour, avec recherches et images", today.includes("avec internet") && today.includes("image"), today);
+    check("historique : le code prépayé apparaît", (await page.locator("#historyLog").innerText()).includes("Code prépayé"));
+    await shot(page, "16-historique");
+    await page.click("#historyCloseBtn");
+
+    // ------------------------------------------------------------ mon compte : style des réponses
+    await page.click("#userBtn");
+    await page.click("#menuAccountBtn");
+    await page.waitForSelector("#accountDialog[open]");
+    // Choisit un réglage et attend qu'il soit enregistré (rien à attendre s'il était déjà choisi)
+    const pickStyle = async (selector) => {
+        if (await page.getAttribute(selector, "aria-checked") === "true") return;
+        const saved = page.waitForResponse((r) => r.url().endsWith("/account/style") && r.ok());
+        await page.click(selector);
+        await saved;
+    };
+    await pickStyle("#lengthOptions [data-length='court']");
+    await pickStyle("#toneOptions [data-tone='vous']");
+    await shot(page, "17-mon-compte");
+    await page.reload();
+    await page.waitForSelector("#app:not([hidden])");
+    await page.click("#userBtn");
+    await page.click("#menuAccountBtn");
+    check("style : gardé dans le compte (après rechargement)",
+        await page.getAttribute("#lengthOptions [data-length='court']", "aria-checked") === "true"
+        && await page.getAttribute("#toneOptions [data-tone='vous']", "aria-checked") === "true");
+    await pickStyle("#lengthOptions [data-length='normal']");
+    await pickStyle("#toneOptions [data-tone='tu']");
+
+    // ------------------------------------------------------------ mon compte : changer son mot de passe
+    const NEW_PASSWORD = "nouveau-mot-de-passe-e2e";
+    await page.fill("#currentPassword", "pas-le-bon-mot-de-passe");
+    await page.fill("#newPassword", NEW_PASSWORD);
+    await page.fill("#confirmPassword", NEW_PASSWORD + "x");
+    await page.click("#passwordBtn");
+    check("mot de passe : les deux saisies doivent être identiques", (await page.textContent("#passwordMessage")).includes("identiques"));
+    await page.fill("#confirmPassword", NEW_PASSWORD);
+    await page.click("#passwordBtn");
+    await page.waitForFunction(() => document.getElementById("passwordMessage").textContent.includes("actuel"));
+    check("mot de passe : l'actuel est vérifié", true);
+    await page.fill("#currentPassword", PASSWORD);
+    await page.fill("#newPassword", NEW_PASSWORD);
+    await page.fill("#confirmPassword", NEW_PASSWORD);
+    await page.click("#passwordBtn");
+    await page.waitForFunction(() => document.getElementById("passwordMessage").textContent.startsWith("Mot de passe changé"));
+    const other = await browser.newContext({ serviceWorkers: "block" });
+    const otherPage = await other.newPage();
+    await otherPage.goto(BASE + "/");
+    await otherPage.fill("#loginUsername", USER);
+    await otherPage.fill("#loginPassword", NEW_PASSWORD);
+    await otherPage.click("#loginBtn");
+    const otherOk = await otherPage.waitForSelector("#app:not([hidden])", { timeout: 10000 }).then(() => true, () => false);
+    await other.close();
+    await page.click("#accountCloseBtn");
+    check("mot de passe changé : on reste connecté ici, le nouveau fonctionne ailleurs",
+        otherOk && (await page.evaluate(() => fetch("/me").then((r) => r.json()))).logged === true);
+    // On remet le mot de passe du test pour la suite
+    execFileSync(PYTHON, ["manage.py", "set-password", USER, "--password-env", "E2E_PASSWORD"],
+        { stdio: "pipe", cwd: ROOT, env: { ...process.env, E2E_PASSWORD: PASSWORD } });
+    await page.reload();
+    await page.waitForSelector("#login:not([hidden])");
+    await login(page);
 
     // ------------------------------------------------------------ thèmes
     const theme = () => page.evaluate(() => document.documentElement.dataset.theme);

@@ -179,6 +179,11 @@ Voir `.env.example` pour la liste complète. Les principales :
 | `FLOOD_CODES_PER_MINUTE` / `FLOOD_SHARES_PER_MINUTE` / `FLOOD_ADMIN_LOGINS_PER_MINUTE` | 10 / 10 / 10 | Débit maximum par IP |
 | `SHARE_TTL_DAYS` / `SHARES_MAX_PER_USER` | 30 / 50 | Durée d'un lien public, nombre de liens actifs par compte |
 | `SUMMARY_ENABLED` / `SUMMARY_MAX_TOKENS` | 1 / 400 | Résumé automatique des longues conversations, et sa longueur maximum |
+| `WEB_SEARCH_ENABLED` / `SEARCH_OFFER_ENABLED` / `CREDITS_PER_SEARCH` | 1 / 1 / 1 | Recherche sur internet, proposition par l'IA, prix en crédits |
+| `IMAGE_GENERATION_ENABLED` / `CREDITS_PER_GENERATED_IMAGE` / `IMAGE_TTL_DAYS` | 1 / 5 / 30 | Création d'images, prix, durée de conservation |
+| `OPENAI_IMAGE_MODEL` / `OPENAI_IMAGE_QUALITY` / `OPENAI_IMAGE_SIZE` | `gpt-image-2.6-flare` / `medium` / `1024x1024` | Modèle et réglages des images |
+| `AI_PRICE_WEB_SEARCH` / `AI_PRICE_IMAGE` | 0,01 / 0,043 | Coût d'une recherche et d'une image en $, pour l'estimation (page `/admin`, `manage.py usage`) |
+| `TIMEZONE` | `Europe/Paris` | Fuseau horaire de la date du jour donnée à l'IA |
 
 ---
 
@@ -276,6 +281,29 @@ comment il est traité :
   pour le transcrire (Safari le fait sur l'appareil ou chez Apple).
 - La lecture à voix haute utilise les voix installées sur l'appareil (une voix locale est préférée).
 
+**Recherche sur internet, images, compte**
+- **Jamais de dépense sans accord** : quand l'IA estime qu'une recherche serait utile, elle ne fait
+  que la *proposer* ; ce message est remboursé, et la recherche n'a lieu (et n'est payée) que si
+  l'utilisateur clique « Oui ». Le prix est vérifié et réservé par le serveur, jamais par le navigateur.
+- **Sources** : seules les adresses `http(s)` sont gardées (8 au maximum), affichées comme du texte
+  et ouvertes dans un nouvel onglet avec `rel="noopener noreferrer nofollow"` (la page visitée ne peut
+  pas agir sur le chatbot et ne voit pas d'où vient le clic).
+- **Images privées** : chaque image a un identifiant aléatoire de 96 bits et n'est servie qu'à son
+  auteur connecté (une autre personne reçoit « introuvable »), avec un cache *privé* du navigateur
+  seulement. Elles ne sont jamais dans les liens publics, et sont effacées après `IMAGE_TTL_DAYS` jours
+  (automatiquement, et par `manage.py cleanup`). Une demande refusée par le filtre de sécurité d'OpenAI
+  n'est pas décomptée. Compter environ 0,2 Mo par image dans la base Supabase.
+- **Image arrêtée en route** : si l'utilisateur ferme la page pendant le dessin, l'image (déjà payée
+  à OpenAI) est quand même terminée et ajoutée à sa conversation ; ses crédits sont décomptés.
+- **Changer son mot de passe** : l'ancien mot de passe est exigé, et chaque erreur compte comme une
+  connexion ratée (blocage après 10 erreurs en 15 minutes) : quelqu'un qui trouve un téléphone
+  déverrouillé ne peut pas le deviner en essayant. Le nouveau fait 10 caractères minimum, ne contient
+  pas le nom d'utilisateur, et il est haché. Les autres appareils sont déconnectés aussitôt.
+- **Style des réponses** : seules les valeurs prévues sont acceptées (le texte envoyé à l'IA est écrit
+  par le serveur, jamais par l'utilisateur).
+- **Historique des crédits** : chacun ne voit que le sien. Les notes que l'administrateur écrit en
+  ajoutant ou retirant des crédits restent privées.
+
 ---
 
 ## Limites connues (ce qui n'est pas couvert)
@@ -289,9 +317,13 @@ comment il est traité :
   L'utilisateur voit alors « Pièce jointe expirée » et la renvoie. Aucun crédit n'est perdu.
 - La page d'attente ne s'affiche qu'à partir de la **deuxième** visite d'un navigateur : à la toute
   première, rien n'est encore installé et c'est la page de l'hébergeur qui apparaît.
-- Le texte d'un document est donné à l'IA tel quel : un document piégé peut contenir des consignes
-  (« ignore tes instructions... »). Cela ne donne accès à rien (l'IA n'a aucun outil ni aucune donnée
-  d'autres comptes), mais la réponse peut en être faussée.
+- Le texte d'un document, comme celui des pages web lues pendant une recherche, est donné à l'IA tel
+  quel : une page ou un document piégé peut contenir des consignes (« ignore tes instructions... »).
+  Cela ne donne accès à rien (le seul outil de l'IA est la recherche web, elle ne voit aucune donnée
+  d'autres comptes), mais la réponse peut en être faussée. Les sources sont affichées pour vérifier.
+- La **proposition de recherche** demande que le modèle sache appeler un outil dans l'API Chat
+  Completions : avec `gpt-6-luna`, c'est le cas avec `OPENAI_REASONING_EFFORT=none` (le réglage par
+  défaut). Sinon, l'application s'en passe : l'IA répond sans rien proposer, et le bouton 🌐 marche toujours.
 - Pas de double authentification ni de CAPTCHA. Les comptes sont créés par toi seul (pas d'inscription
   publique), ce qui limite beaucoup la surface d'attaque.
 - **Un code prépayé est comme une carte cadeau** : celui qui l'a peut l'utiliser. Remets-le

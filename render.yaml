@@ -28,3 +28,9 @@ services:
         value: "60"
       - key: SHARE_TTL_DAYS
         value: "30"
+      - key: OPENAI_IMAGE_MODEL
+        value: gpt-image-2.6-flare
+      - key: IMAGE_TTL_DAYS
+        value: "30"
+      - key: TIMEZONE
+        value: Europe/Paris

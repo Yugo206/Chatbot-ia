@@ -51,6 +51,11 @@
   <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 6v12" stroke="currentColor" stroke-width="2" stroke-dasharray="2 2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7.5" cy="11" r="1.4" fill="currentColor"/><circle cx="10" cy="7.2" r="1.4" fill="currentColor"/><circle cx="14.5" cy="7.2" r="1.4" fill="currentColor"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 20c1.5-3.5 4.4-5 8-5s6.5 1.5 8 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2.3-1.6M2 9.5a15 15 0 0 1 4.4-2.8M22 9.5A15 15 0 0 0 11 5.1M12 20h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -105,6 +110,8 @@
         <div id="userMenu" class="menu" role="menu" hidden>
           <p id="menuInfo" class="menu-info"></p>
           <button id="menuCreditsBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-coin"/></svg>Recharger mes crédits</button>
+          <button id="menuHistoryBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-history"/></svg>Historique de mes crédits</button>
+          <button id="menuAccountBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-user"/></svg>Mon compte (style, mot de passe)</button>
           <button id="menuCopyBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-copy"/></svg>Copier des messages…</button>
           <button id="menuPrintBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-print"/></svg>Imprimer ou PDF…</button>
           <button id="menuShareBtn" class="menu-item" type="button" role="menuitem"><svg class="icon"><use href="#i-share"/></svg>Partager…</button>
@@ -140,7 +147,8 @@
         <button class="suggestion" type="button" data-prompt="Pose-moi 3 questions pour réviser les fractions, une par une."><strong>🧠 Réviser</strong><span>3 questions sur les fractions</span></button>
       </div>
       <p id="attachHelp" class="muted small attach-help" hidden>📎 Tu peux aussi joindre des photos et des fichiers (PDF, texte), ou coller une capture d'écran.</p>
-      <p id="demoHelp" class="demo-help" hidden>Mode démo : ajoute <code>#code</code>, <code>#lent</code>, <code>#long</code>, <code>#erreur-credit</code>, <code>#erreur-surcharge</code> ou <code>#erreur-coupure</code> à ton message pour voir comment l'interface réagit.</p>
+      <p id="toolsHelp" class="muted small attach-help" hidden></p>
+      <p id="demoHelp" class="demo-help" hidden>Mode démo : ajoute <code>#code</code>, <code>#lent</code>, <code>#long</code>, <code>#internet</code>, <code>#erreur-credit</code>, <code>#erreur-surcharge</code> ou <code>#erreur-coupure</code> à ton message (ou <code>#erreur-image</code> en mode image) pour voir comment l'interface réagit.</p>
     </div>
     <div id="messages" class="messages" role="log" aria-label="Conversation"></div>
   </section>
@@ -179,6 +187,10 @@
         <button id="micBtn" class="attach-btn mic-btn" type="button" aria-label="Dicter ton message" aria-pressed="false" title="Dicter ton message (la reconnaissance vocale est faite par ton navigateur)" hidden><svg class="icon"><use href="#i-mic"/></svg></button>
         <button id="sendBtn" class="send-btn" type="submit" aria-label="Envoyer" title="Envoyer (Entrée)"><svg class="icon"><use href="#i-send"/></svg></button>
         <button id="stopBtn" class="send-btn stop" type="button" aria-label="Arrêter la réponse" title="Arrêter la réponse (Échap)" hidden><svg class="icon"><use href="#i-stop"/></svg></button>
+      </div>
+      <div id="composerTools" class="composer-tools" hidden>
+        <button id="searchToggle" class="tool-toggle" type="button" aria-pressed="false" hidden><svg class="icon"><use href="#i-globe"/></svg><span>Internet</span></button>
+        <button id="imageToggle" class="tool-toggle" type="button" aria-pressed="false" hidden><svg class="icon"><use href="#i-palette"/></svg><span>Image</span></button>
       </div>
     </form>
     <div class="composer-meta">
@@ -234,8 +246,68 @@
       </div>
       <p id="codeMessage" class="field-hint" role="status" hidden></p>
     </form>
-    <p class="muted small">1 question = 1 crédit. Une photo ou un document en ajoutent un peu (le coût s'affiche avant l'envoi).</p>
+    <p id="creditsRules" class="muted small">1 question = 1 crédit. Une photo ou un document en ajoutent un peu (le coût s'affiche avant l'envoi).</p>
+    <button id="creditsHistoryBtn" class="link-btn left" type="button"><svg class="icon"><use href="#i-history"/></svg>Voir l'historique de mes crédits</button>
     <button id="creditsCloseBtn" class="btn ghost small block" type="button">Fermer</button>
+  </div>
+</dialog>
+
+<!-- ============ Historique des crédits ============ -->
+<dialog id="historyDialog" class="dialog" aria-labelledby="historyTitle">
+  <div class="dialog-card wide">
+    <h2 id="historyTitle">Historique de mes crédits</h2>
+    <p id="historySummary" class="muted small" role="status"></p>
+    <section class="history-section" aria-labelledby="historyDaysTitle">
+      <h3 id="historyDaysTitle">Utilisés ces 30 derniers jours</h3>
+      <div id="historyDays"></div>
+    </section>
+    <section class="history-section" aria-labelledby="historyLogTitle">
+      <h3 id="historyLogTitle">Crédits ajoutés ou retirés</h3>
+      <ul id="historyLog" class="history-list"></ul>
+    </section>
+    <p class="muted small">Un message qui n'aboutit pas (erreur avant la réponse, proposition de recherche refusée) n'est jamais décompté.</p>
+    <div class="dialog-buttons">
+      <button id="historyCreditsBtn" class="btn secondary small" type="button"><svg class="icon"><use href="#i-coin"/></svg>Recharger</button>
+      <button id="historyCloseBtn" class="btn ghost small" type="button">Fermer</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ============ Mon compte : style des réponses, mot de passe ============ -->
+<dialog id="accountDialog" class="dialog" aria-labelledby="accountTitle">
+  <div class="dialog-card wide">
+    <h2 id="accountTitle">Mon compte</h2>
+    <section class="account-section" aria-labelledby="styleTitle">
+      <h3 id="styleTitle">Style des réponses</h3>
+      <p class="muted small">L'IA suit ces réglages dès ta prochaine question, sur tous tes appareils.</p>
+      <p class="option-label" id="lengthLabel">Longueur des réponses</p>
+      <div id="lengthOptions" class="segmented" role="radiogroup" aria-labelledby="lengthLabel">
+        <button type="button" role="radio" data-length="court" aria-checked="false">Courtes</button>
+        <button type="button" role="radio" data-length="normal" aria-checked="false">Normales</button>
+        <button type="button" role="radio" data-length="detaille" aria-checked="false">Détaillées</button>
+      </div>
+      <p class="option-label" id="toneLabel">L'IA s'adresse à toi en</p>
+      <div id="toneOptions" class="segmented" role="radiogroup" aria-labelledby="toneLabel">
+        <button type="button" role="radio" data-tone="tu" aria-checked="false">Tutoyant (« tu »)</button>
+        <button type="button" role="radio" data-tone="vous" aria-checked="false">Vouvoyant (« vous »)</button>
+      </div>
+    </section>
+    <form id="passwordForm" class="account-section" novalidate aria-labelledby="passwordTitle">
+      <h3 id="passwordTitle">Changer mon mot de passe</h3>
+      <input id="accountUsername" class="sr-only" type="text" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+      <label for="currentPassword">Mot de passe actuel</label>
+      <input id="currentPassword" type="password" autocomplete="current-password" maxlength="256">
+      <label for="newPassword">Nouveau mot de passe</label>
+      <input id="newPassword" type="password" autocomplete="new-password" maxlength="256" aria-describedby="newPasswordHint">
+      <p id="newPasswordHint" class="field-hint muted">10 caractères minimum. Astuce : une petite phrase facile à retenir.</p>
+      <label for="confirmPassword">Retape le nouveau mot de passe</label>
+      <input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256">
+      <label class="check"><input id="showPasswords" type="checkbox"> Afficher les mots de passe</label>
+      <p id="passwordMessage" class="field-hint" role="status" hidden></p>
+      <button id="passwordBtn" class="btn primary" type="submit">Changer mon mot de passe</button>
+      <p class="muted small">Tu restes connecté ici ; tes autres appareils devront se reconnecter.</p>
+    </form>
+    <button id="accountCloseBtn" class="btn ghost small block" type="button">Fermer</button>
   </div>
 </dialog>
 

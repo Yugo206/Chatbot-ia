@@ -14,7 +14,7 @@ import re
 import secrets
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import psycopg2
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -167,6 +167,26 @@ CREATE TABLE IF NOT EXISTS shares (
     views      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS shares_owner_idx ON shares (owner, created_at);
+
+-- Préférences de chaque compte (style des réponses...)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS prefs JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Recherches internet et images créées pour ce message (pour estimer le coût réel)
+ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS web_searches INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage_log ADD COLUMN IF NOT EXISTS images INTEGER NOT NULL DEFAULT 0;
+
+-- Images créées par l'IA : visibles uniquement par leur propriétaire, effacées après expiration
+CREATE TABLE IF NOT EXISTS generated_images (
+    id         TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    prompt     TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    data       BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS generated_images_owner_idx ON generated_images (owner, created_at);
+CREATE INDEX IF NOT EXISTS generated_images_expiry_idx ON generated_images (expires_at);
 """
 
 
@@ -197,7 +217,8 @@ def _ensure_schema(conn):
         _schema_ready = True
 
 
-APP_TABLES = ("users", "login_failures", "usage_log", "daily_usage", "admins", "credit_codes", "credit_log", "shares")
+APP_TABLES = ("users", "login_failures", "usage_log", "daily_usage", "admins", "credit_codes", "credit_log", "shares",
+              "generated_images")
 
 
 def _lock_down_tables(cur):
@@ -286,12 +307,13 @@ class UserRow:
     username: str
     stored_password: str
     remaining: int
+    prefs: dict = field(default_factory=dict)
 
 
 def get_user(cur, username):
-    cur.execute("SELECT username, mdp, message_restant FROM users WHERE username = %s", (username,))
+    cur.execute("SELECT username, mdp, message_restant, prefs FROM users WHERE username = %s", (username,))
     row = cur.fetchone()
-    return UserRow(row[0], row[1], row[2] or 0) if row else None
+    return UserRow(row[0], row[1], row[2] or 0, row[3] if isinstance(row[3], dict) else {}) if row else None
 
 
 def fetch_user(username):
@@ -302,6 +324,13 @@ def fetch_user(username):
 def set_password_hash(username, new_hash):
     with transaction() as cur:
         cur.execute("UPDATE users SET mdp = %s WHERE username = %s", (new_hash, username))
+        return cur.rowcount == 1
+
+
+def set_prefs(username, prefs):
+    """Remplace les préférences du compte (dictionnaire déjà validé par le serveur)."""
+    with transaction() as cur:
+        cur.execute("UPDATE users SET prefs = %s WHERE username = %s", (json.dumps(prefs), username))
         return cur.rowcount == 1
 
 
@@ -422,14 +451,15 @@ def reserve_message(username, ip, *, per_minute, per_hour, daily_limit, stale_se
         return Reservation(cur.fetchone()[0], username, remaining)
 
 
-def finish_reservation(usage_id, status, refund, input_tokens=None, output_tokens=None):
+def finish_reservation(usage_id, status, refund, input_tokens=None, output_tokens=None, web_searches=0, images=0):
     """Clôt une réservation. Ne fait rien si elle est déjà close (pas de double remboursement)."""
     with transaction() as cur:
         cur.execute(
-            """UPDATE usage_log SET status = %s, finished_at = now(), input_tokens = %s, output_tokens = %s
+            """UPDATE usage_log SET status = %s, finished_at = now(), input_tokens = %s, output_tokens = %s,
+                                    web_searches = %s, images = %s
                WHERE id = %s AND status = %s
                RETURNING username, day, credits""",
-            (status, input_tokens, output_tokens, usage_id, STATUS_RESERVED),
+            (status, input_tokens, output_tokens, web_searches or 0, images or 0, usage_id, STATUS_RESERVED),
         )
         row = cur.fetchone()
         if row and refund:
@@ -768,23 +798,81 @@ def purge_expired_shares():
         return cur.rowcount
 
 
+# ---------------------------------------------------------------- images créées par l'IA
+
+IMAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16}$")
+
+
+def save_image(owner, prompt, mime, data, ttl_days):
+    image_id = secrets.token_urlsafe(12)   # 16 caractères, 96 bits : impossible à deviner
+    with transaction() as cur:
+        cur.execute(
+            """INSERT INTO generated_images (id, owner, prompt, mime, data, expires_at)
+               VALUES (%s, %s, %s, %s, %s, now() + make_interval(days => %s))""",
+            (image_id, owner, prompt[:2000], mime, psycopg2.Binary(data), ttl_days),
+        )
+    return image_id
+
+
+def get_image(image_id, owner):
+    """L'image (mime, octets) si elle appartient à `owner` et n'a pas expiré, sinon None."""
+    if not IMAGE_ID_RE.match(image_id or ""):
+        return None
+    with transaction() as cur:
+        cur.execute("SELECT mime, data FROM generated_images WHERE id = %s AND owner = %s AND expires_at > now()",
+                    (image_id, owner))
+        row = cur.fetchone()
+    return (row[0], bytes(row[1])) if row else None
+
+
+def purge_expired_images():
+    with transaction() as cur:
+        cur.execute("DELETE FROM generated_images WHERE expires_at < now()")
+        return cur.rowcount
+
+
+# ---------------------------------------------------------------- historique des crédits (utilisateur)
+
+def credit_history(username, days=30, limit=50):
+    """Ce que l'utilisateur voit dans « Mes crédits » : ajouts et consommation par jour."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT created_at, delta, reason, CASE WHEN reason = 'code' THEN detail END
+               FROM credit_log WHERE username = %s ORDER BY created_at DESC, id DESC LIMIT %s""",
+            (username, limit),
+        )
+        log_rows = [{"created_at": r[0].isoformat(), "delta": r[1], "reason": r[2], "detail": r[3]} for r in cur.fetchall()]
+        cur.execute(
+            """SELECT day, sum(credits), count(*), coalesce(sum(web_searches), 0), coalesce(sum(images), 0)
+               FROM usage_log
+               WHERE username = %s AND day > current_date - %s AND status <> %s
+               GROUP BY day ORDER BY day DESC""",
+            (username, days, STATUS_REFUNDED),
+        )
+        day_rows = [{"day": r[0].isoformat(), "credits": int(r[1]), "messages": r[2],
+                     "searches": int(r[3]), "images": int(r[4])} for r in cur.fetchall()]
+    return {"log": log_rows, "days": day_rows, "total_30d": sum(d["credits"] for d in day_rows)}
+
+
 # ---------------------------------------------------------------- statistiques (administration)
 
 def admin_overview():
     with transaction() as cur:
         cur.execute("SELECT count(*), coalesce(sum(message_restant), 0) FROM users")
         users, outstanding = cur.fetchone()
+        # Crédits : sans les messages remboursés. Coût : tout ce qu'OpenAI a facturé, remboursé ou non.
         cur.execute(
             """SELECT
-                 coalesce(sum(credits) FILTER (WHERE day = current_date), 0),
-                 coalesce(sum(credits) FILTER (WHERE day > current_date - 7), 0),
-                 coalesce(sum(credits), 0),
+                 coalesce(sum(credits) FILTER (WHERE day = current_date AND status <> %s), 0),
+                 coalesce(sum(credits) FILTER (WHERE day > current_date - 7 AND status <> %s), 0),
+                 coalesce(sum(credits) FILTER (WHERE status <> %s), 0),
                  coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
-                 count(*)
-               FROM usage_log WHERE day > current_date - 30 AND status <> %s""",
-            (STATUS_REFUNDED,),
+                 count(*) FILTER (WHERE status <> %s),
+                 coalesce(sum(web_searches), 0), coalesce(sum(images), 0)
+               FROM usage_log WHERE day > current_date - 30""",
+            (STATUS_REFUNDED,) * 4,
         )
-        today, week, month, tokens_in, tokens_out, messages = cur.fetchone()
+        today, week, month, tokens_in, tokens_out, messages, searches, images = cur.fetchone()
         cur.execute(
             """SELECT
                  count(*) FILTER (WHERE status = 'active'),
@@ -800,6 +888,7 @@ def admin_overview():
         "users": users, "credits_outstanding": int(outstanding),
         "credits_today": int(today), "credits_7d": int(week), "credits_30d": int(month), "messages_30d": messages,
         "tokens_in_30d": int(tokens_in), "tokens_out_30d": int(tokens_out),
+        "web_searches_30d": int(searches), "images_30d": int(images),
         "codes_active": active_codes, "codes_active_cents": int(active_value),
         "codes_used": used_codes, "codes_used_cents": int(used_value), "shares_active": shares,
     }

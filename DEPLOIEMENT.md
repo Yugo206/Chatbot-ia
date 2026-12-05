@@ -53,6 +53,11 @@ activité**.
    autorisés).
    - Pour changer de modèle, modifie la variable `OPENAI_MODEL`.
    - L'application s'adapte toute seule aux paramètres que le modèle accepte.
+4. Pour la **création d'images**, autorise aussi `gpt-image-2.6-flare` (variable `OPENAI_IMAGE_MODEL`).
+   Si OpenAI demande de *vérifier ton organisation* pour les images (*Settings › Organization ›
+   General*), fais-le ou mets `IMAGE_GENERATION_ENABLED=0`. La **recherche sur internet** n'a besoin de
+   rien de plus. Ces deux options coûtent plus cher qu'un message : regarde le paragraphe « Ce que ça
+   coûte » du README.
 
 ---
 
@@ -185,6 +190,10 @@ L'interface affiche toujours un message en français. Voici à quoi chacun corre
 | « Identifiant ou mot de passe administrateur incorrect » | Faute de frappe, ou compte inexistant | `python manage.py list-admins`, puis `set-admin-password <identifiant>` si besoin |
 | « L'espace d'administration est bloqué pendant 15 minutes » | 10 échecs de connexion | Attendre 15 minutes. Si ce n'est pas toi, quelqu'un essaie d'entrer : change le mot de passe |
 | « Tu as déjà 50 liens publics actifs » | Limite par compte | Supprimer d'anciens liens (menu → « Mes liens publics »), ou augmenter `SHARES_MAX_PER_USER` |
+| « Le modèle d'IA choisi n'est pas accessible » en créant une image | Modèle d'images non autorisé, ou organisation non vérifiée chez OpenAI | Étape 2, point 4 ; ou `IMAGE_GENERATION_ENABLED=0` |
+| « Cette image ne peut pas être créée : la demande a été refusée » | Filtre de sécurité d'OpenAI | Normal : l'utilisateur change sa description (rien n'est décompté) |
+| « Cette image n'est plus disponible » | Image de plus de 30 jours, effacée | Normal. Durée réglable avec `IMAGE_TTL_DAYS` |
+| « Ton mot de passe actuel n'est pas le bon » (Mon compte) | Faute de frappe | Après 10 erreurs, blocage de 15 minutes. Mot de passe oublié : `python manage.py set-password <nom>` |
 | « Une erreur inattendue s'est produite (référence ABC123) » | Bug | Cherche `ABC123` dans les journaux Render (onglet **Logs**) |
 
 Les journaux de l'hébergeur donnent toujours le détail technique. L'interface ne le montre jamais, pour

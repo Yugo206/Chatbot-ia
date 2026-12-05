@@ -231,7 +231,9 @@
             tile("Crédits utilisés aujourd'hui", fr(s.credits_today)),
             tile("Crédits utilisés sur 7 jours", fr(s.credits_7d)),
             tile("Crédits utilisés sur 30 jours", fr(s.credits_30d), plural(s.messages_30d, "message")),
-            tile("Coût de l'IA sur 30 jours", cost, `estimation : ${fr(s.tokens_in_30d + s.tokens_out_30d)} jetons`),
+            tile("Coût de l'IA sur 30 jours", cost, `estimation : ${fr(s.tokens_in_30d + s.tokens_out_30d)} jetons`
+                + (s.web_searches_30d ? `, ${plural(s.web_searches_30d, "recherche")} internet` : "")
+                + (s.images_30d ? `, ${plural(s.images_30d, "image")}` : "")),
             tile("Comptes", fr(s.users), `${fr(s.credits_outstanding)} crédits sur les comptes`),
             tile("Codes à remettre", fr(s.codes_active), `valeur ${euros(s.codes_active_cents)}`),
             tile("Codes utilisés", fr(s.codes_used), `encaissé ${euros(s.codes_used_cents)}`),

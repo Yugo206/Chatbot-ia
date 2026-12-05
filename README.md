@@ -10,6 +10,10 @@ Chatbot web en français (Flask + OpenAI). Fonctionnalités :
 - **packs de crédits** payés en main propre contre un **code prépayé** ;
 - une **page d'administration** (`/admin`) : crédits, comptes, codes, consommation, liens publics ;
 - **résumé automatique** des longues conversations, **modification** d'une question déjà envoyée ;
+- **recherche sur internet** (avec les sources), à la demande ou proposée par l'IA quand elle en a besoin ;
+- **création d'images** à partir d'une description ;
+- un espace **Mon compte** : style des réponses (courtes ou détaillées, « tu » ou « vous »), changement
+  du mot de passe, et l'**historique de ses crédits** ;
 - **dictée vocale** et **lecture à voix haute** ;
 - 4 **thèmes** : auto, sombre, clair, contraste élevé ;
 - une vraie page d'attente pendant le réveil du serveur (au lieu de celle de l'hébergeur).
@@ -33,7 +37,8 @@ Les données sont dans PostgreSQL (Supabase).
 - **Accueil** :
   - suggestions de questions en un clic ;
   - compteur de crédits restants : un clic ouvre les **packs** et le champ « J'ai un code » ;
-  - menu utilisateur : recharger, mes liens publics, thème, copier/imprimer/partager, déconnexion.
+  - menu utilisateur : recharger, historique des crédits, mon compte, mes liens publics, thème,
+    copier/imprimer/partager, déconnexion.
 - **Réponses** :
   - mises en forme : titres, listes, tableaux, code avec bouton Copier ;
   - bouton **Stop** pour arrêter une réponse ;
@@ -45,6 +50,24 @@ Les données sont dans PostgreSQL (Supabase).
 - **Résumé automatique** : quand la conversation devient longue, l'IA résume le début pour garder le
   fil (gratuit pour l'utilisateur). Un repère « 📝 L'IA a résumé ce qui précède » s'affiche, et le
   résumé se lit en le touchant.
+- **Recherche sur internet** (bouton 🌐 « Internet » sous la zone de saisie) : l'IA lit des pages web
+  récentes et donne ses **sources** (liens cliquables) sous la réponse. Ça coûte **1 crédit de plus**.
+  - Bouton activé : la recherche se fait directement.
+  - Bouton désactivé : si la question demande des infos récentes (actualité, prix, météo...), l'IA
+    **demande la permission** : « Oui, chercher (+1 crédit) » ou « Non, réponds sans internet ».
+    Tant qu'on n'a pas répondu, rien n'est décompté.
+- **Créer une image** (bouton 🎨 « Image ») : on décrit l'image, l'IA la dessine (5 crédits, jusqu'à une
+  minute). Boutons Télécharger et Ouvrir en grand. L'image n'est visible que par son auteur, gardée
+  30 jours, et jamais incluse dans un lien public. Si le filtre de sécurité refuse la demande, rien
+  n'est décompté.
+- **Mon compte** (menu) :
+  - **style des réponses** : courtes, normales ou détaillées, et tutoiement ou vouvoiement. Enregistré
+    dans le compte (donc sur tous les appareils), appliqué dès la question suivante ;
+  - **changer son mot de passe** : l'ancien est demandé, 10 caractères minimum pour le nouveau. On
+    reste connecté sur cet appareil, les autres sont déconnectés.
+- **Historique de mes crédits** (menu, ou depuis la fenêtre « Recharger ») : crédits utilisés jour par
+  jour sur 30 jours (avec le nombre de recherches et d'images), et chaque ajout (code prépayé, ajout de
+  l'administrateur).
 - **Dictée vocale** (micro dans la zone de saisie) : on parle, le texte s'écrit. La reconnaissance est
   faite par le navigateur ; le bouton n'apparaît que s'il en est capable (Chrome, Edge, Safari).
 - **Pièces jointes** : bouton trombone, glisser-déposer ou coller une capture d'écran (Ctrl+V).
@@ -102,11 +125,14 @@ l'interface réagit :
 | `#code` | Réponse avec code, tableau et lien |
 | `#lent` | Réponse lente, pour essayer le bouton Stop |
 | `#long` | Réponse coupée car trop longue |
+| `#internet` | L'IA propose de chercher sur internet (Oui / Non) ; la « recherche » renvoie deux sources d'exemple |
+| `#erreur-image` (en mode 🎨 Image) | Image refusée par le filtre de sécurité |
 | `#erreur-credit`, `#erreur-cle`, `#erreur-modele` | Problème de configuration côté OpenAI |
 | `#erreur-surcharge`, `#erreur-panne`, `#erreur-delai`, `#erreur-contexte` | Erreurs temporaires de l'IA |
 | `#erreur-coupure` | Connexion coupée en plein milieu de la réponse |
 
 Avec des pièces jointes, le faux modèle confirme ce qu'il a reçu (« J'ai bien reçu 1 photo et 1 fichier »).
+En mode 🎨 Image, il dessine une vraie image (un dégradé avec la description écrite dessus).
 
 Les tests automatiques utilisent ce même faux modèle, à travers le vrai code qui appelle OpenAI.
 
@@ -117,12 +143,21 @@ Les tests automatiques utilisent ce même faux modèle, à travers le vrai code 
 | Un message | 1 crédit | `CREDITS_PER_MESSAGE` |
 | \+ chaque photo | 1 crédit | `CREDITS_PER_IMAGE` |
 | \+ chaque PDF ou fichier texte | 1 crédit par tranche de 20 000 caractères | `CREDITS_CHARS_PER_CREDIT` |
+| \+ recherche sur internet | 1 crédit (un message simple coûte donc 2 crédits) | `CREDITS_PER_SEARCH` |
+| Une image créée par l'IA | 5 crédits | `CREDITS_PER_GENERATED_IMAGE` |
 
 - Les crédits sont réservés à l'envoi et **rendus en totalité** si l'IA échoue avant de répondre.
 - Limites par défaut : 4 pièces jointes par message, photos de 10 Mo, documents de 5 Mo, PDF de
   50 pages, 60 000 caractères lus par document (le début seulement au-delà, et l'utilisateur est prévenu).
 - Les photos sont envoyées à l'IA en détail `auto` (`OPENAI_IMAGE_DETAIL=low` pour payer moins).
-- `ATTACHMENTS_ENABLED=0` désactive complètement les pièces jointes.
+- `ATTACHMENTS_ENABLED=0` désactive complètement les pièces jointes. De même, `WEB_SEARCH_ENABLED=0`
+  enlève la recherche sur internet, `SEARCH_OFFER_ENABLED=0` empêche seulement l'IA de la proposer, et
+  `IMAGE_GENERATION_ENABLED=0` enlève la création d'images.
+- Ce que ça coûte chez OpenAI (décembre 2026, à vérifier sur leur page de tarifs) : environ 0,01 $ par
+  recherche (10 $ les 1 000) plus les tokens lus, et environ 0,043 $ par image 1024×1024 en qualité
+  moyenne avec `gpt-image-2.6-flare` (modèle réglable avec `OPENAI_IMAGE_MODEL`). Avec les packs par
+  défaut, 1 crédit vaut entre 0,8 et 1 centime : 5 crédits couvrent juste une image, d'où le réglage
+  `CREDITS_PER_GENERATED_IMAGE` si tu veux plus de marge.
 - Sécurité (type vérifié sur le contenu, photos ré-encodées sans métadonnées, rien gardé sur disque) :
   voir [SECURITE.md](SECURITE.md).
 
@@ -201,8 +236,8 @@ installé). Le service worker ne touche à rien d'autre : ni aux messages, ni au
 | `python manage.py delete-user <nom>` | Supprime un compte |
 | `python manage.py list-users` | Liste les comptes, leurs crédits et l'état de leur mot de passe |
 | `python manage.py hash-passwords` | Hache tous les anciens mots de passe en clair |
-| `python manage.py usage` | Consommation récente : crédits, messages, tokens, coût estimé, connexions ratées |
-| `python manage.py cleanup` | Supprime les vieux journaux et les liens publics expirés |
+| `python manage.py usage` | Consommation récente : crédits, messages, tokens, recherches, images, coût estimé, connexions ratées |
+| `python manage.py cleanup` | Supprime les vieux journaux, les liens publics et les images expirés |
 | `python manage.py create-admin <identifiant>` | Crée un compte d'administration (identifiant unique, mot de passe de 20 caractères min.) |
 | `python manage.py set-admin-password <identifiant>` | Change son mot de passe et déconnecte ses sessions |
 | `python manage.py list-admins` / `delete-admin <identifiant>` | Liste ou supprime les comptes d'administration |

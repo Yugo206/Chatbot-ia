@@ -62,7 +62,16 @@
     {% else %}
     <div class="msg bot">
       <div class="avatar"></div>
-      <div class="body"><div class="content plain" data-markdown>{{ m.content }}</div></div>
+      <div class="body"><div class="content plain" data-markdown>{{ m.content }}</div>
+        {% if m.sources %}
+        <div class="sources">
+          <span class="sources-title">Sources</span>
+          <ol>
+            {% for s in m.sources %}<li><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer nofollow">{{ s.title or s.url }}</a></li>{% endfor %}
+          </ol>
+        </div>
+        {% endif %}
+      </div>
     </div>
     {% endif %}
   {% endfor %}
