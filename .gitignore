@@ -18,3 +18,5 @@ resquests-ia.py
 nohup.out
 data.db-shm
 data.db-wal
+.pytest_cache/
+node_modules/
