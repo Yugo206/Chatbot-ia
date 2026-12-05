@@ -31,6 +31,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 import ai  # noqa: E402
 import attachments  # noqa: E402
 import db  # noqa: E402
+import supabase_wake  # noqa: E402
 import packs  # noqa: E402
 from limits import ConversationStore, FairQueue, FixedWindowLimiter, QueueFull  # noqa: E402
 
@@ -516,6 +517,24 @@ _MISCONFIGURED_HINTS = ("password authentication failed", "tenant or user not fo
 _TENANT_NOT_FOUND = re.compile(r"tenant\s*(?:/|or)\s*user\b.*\bnot found|\(enotfound\)", re.DOTALL)
 
 
+_PROJECT_MESSAGES = {
+    "resuming": ("La base de données redémarre après une longue pause : cela prend en général 2 à 5 minutes. "
+                 "Tu peux jouer en attendant, la page se met à jour toute seule."),
+    "paused": ("La base de données est en pause chez Supabase. L'administrateur doit la relancer "
+               "(bouton « Restore » dans Supabase) ou activer la relance automatique (SUPABASE_ACCESS_TOKEN)."),
+    "wrong_url": ("Le chatbot n'arrive pas à joindre sa base de données : Supabase ne trouve pas le projet. "
+                  "L'administrateur doit recopier l'adresse de connexion (DATABASE_URL) depuis Supabase."),
+    "blocked": ("La base de données ne peut pas être relancée automatiquement. "
+                "L'administrateur doit vérifier le projet dans le tableau de bord Supabase."),
+}
+# Réponse de supabase_wake.project_not_found() -> (état pour la page d'attente, message)
+_PROJECT_PHASES = {
+    "checking": "resuming", "restoring": "resuming", "starting": "resuming",
+    "no_token": "paused", "active": "wrong_url", "no_ref": "wrong_url",
+    "token_refused": "blocked", "project_missing": "blocked", "restore_refused": "blocked", "broken": "blocked",
+}
+
+
 @app.get("/health")
 def health():
     """Pour l'interface : la base de données est-elle prête ? (résultat gardé 5 s)"""
@@ -523,7 +542,10 @@ def health():
         if time.monotonic() - _health["at"] > 5:
             try:
                 db.ping()
-                _health.update(ready=True, state="ok")
+                if _health.get("cause") == "project_not_found":
+                    log.warning("La base de données répond de nouveau")
+                    supabase_wake.reset()
+                _health.update(ready=True, state="ok", cause=None)
             except Exception as exc:  # noqa: BLE001 - on veut juste savoir si la base répond
                 text = str(exc).lower()
                 if _TENANT_NOT_FOUND.search(text):
@@ -539,9 +561,10 @@ def health():
     if ready:
         return jsonify({"ready": True, "state": "ok"})
     if cause == "project_not_found":
-        message = ("Le chatbot n'arrive pas à joindre sa base de données : Supabase ne trouve pas le projet. "
-                   "L'administrateur doit vérifier dans Supabase que le projet n'est pas en pause, "
-                   "puis recopier l'adresse de connexion (DATABASE_URL).")
+        # Projet en pause ? On le relance si on peut (en arrière-plan, demandes espacées)
+        kind = _PROJECT_PHASES.get(supabase_wake.project_not_found(), "blocked")
+        state = "resuming" if kind == "resuming" else "misconfigured"
+        message = _PROJECT_MESSAGES[kind]
     elif state == "misconfigured":
         message = ("Le chatbot n'arrive pas à se connecter à sa base de données. "
                    "L'administrateur doit vérifier la configuration (DATABASE_URL).")

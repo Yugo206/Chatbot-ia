@@ -189,7 +189,7 @@
                     } else {
                         ui.phase("db");
                         const s = (Date.now() - started) / 1000;
-                        ui.message(s < 45
+                        ui.message(s < 45 || result.state === "resuming"
                             ? (result.message || "La base de données se réveille, encore quelques secondes…")
                             : "C'est un peu plus long que d'habitude : la base de données redémarre après une longue période sans visite. Merci de patienter.");
                     }

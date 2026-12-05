@@ -159,6 +159,8 @@ Voir `.env.example` pour la liste complète. Les principales :
 | `OPENAI_MODEL` | `gpt-6-luna` | Modèle utilisé |
 | `OPENAI_REASONING_EFFORT` | `none` | Réflexion du modèle : `none` est le plus rapide et le moins cher |
 | `DATABASE_URL` | — (obligatoire) | PostgreSQL |
+| `SUPABASE_ACCESS_TOKEN` | — (facultatif) | Jeton Supabase pour relancer tout seul un projet en pause (voir DEPLOIEMENT.md). Donne accès au compte Supabase : à garder secret |
+| `SUPABASE_PROJECT_REF` | lu dans `DATABASE_URL` | Identifiant du projet à relancer, si l'adresse ne le contient pas |
 | `DATABASE_SSLMODE` | `require` | `verify-full` si ton hébergeur de base le permet (vérifie aussi le certificat) |
 | `GLOBAL_DAILY_CREDIT_LIMIT` | 500 | Plafond total de crédits par jour (ancien nom accepté : `GLOBAL_DAILY_MESSAGE_LIMIT`) |
 | `CREDITS_PER_MESSAGE` / `CREDITS_PER_IMAGE` / `CREDITS_CHARS_PER_CREDIT` | 1 / 1 / 20 000 | Prix d'un message, d'une photo, d'un document |
@@ -333,7 +335,13 @@ comment il est traité :
 - **Le compte d'administration peut tout faire sur les crédits** : si son mot de passe fuit, change-le
   tout de suite (`python manage.py set-admin-password <identifiant>`), ce qui ferme ses sessions.
 - `sslmode=require` chiffre la connexion à la base mais ne vérifie pas le certificat ; `verify-full` le fait.
-- La sécurité repose sur la confidentialité de `SECRET_KEY`, `OPENAI_API_KEY` et `DATABASE_URL` :
+- **Le jeton `SUPABASE_ACCESS_TOKEN` donne accès au compte Supabase**, pas seulement au projet.
+  L'application ne s'en sert que pour lire l'état du projet et demander sa relance (au plus une
+  vérification toutes les 30 s et une relance toutes les 10 min, quel que soit le nombre de
+  visiteurs). Il n'est jamais renvoyé aux visiteurs ni écrit dans les logs. Donne-lui une date
+  d'expiration, limite-le au projet si Supabase le permet, et supprime-le dans Supabase s'il fuit.
+- La sécurité repose sur la confidentialité de `SECRET_KEY`, `OPENAI_API_KEY`, `DATABASE_URL`
+  et `SUPABASE_ACCESS_TOKEN` :
   ne les mets **jamais** dans le code ni dans Git (`.env` est dans `.gitignore`).
 
 ---

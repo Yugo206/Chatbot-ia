@@ -28,6 +28,7 @@ import ai  # noqa: E402
 import db  # noqa: E402
 import server  # noqa: E402
 from fake_ai import FakeOpenAI  # noqa: E402
+import supabase_wake  # noqa: E402
 
 PASSWORDS = {"alice": "alice-mot-de-passe", "bob": "bob-ancien-mdp", "carol": "carol-mot-de-passe"}
 
@@ -58,7 +59,10 @@ def clean_state(monkeypatch):
                     server.code_limiter, server.share_limiter, server.admin_login_limiter):
         limiter.reset()
     server.attachment_store.clear()
-    server._health["at"] = 0.0
+    server._health.update(at=0.0, cause=None)
+    supabase_wake.reset()
+    monkeypatch.delenv("SUPABASE_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("SUPABASE_PROJECT_REF", raising=False)
     yield fake
 
 

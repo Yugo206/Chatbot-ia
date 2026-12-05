@@ -36,10 +36,19 @@ Ce guide met le chatbot en ligne gratuitement avec **Supabase** (base de donnée
    modifier les comptes. Tu peux le vérifier dans **Advisors › Security Advisor**.
 
 **Bon à savoir.** Sur l'offre gratuite, Supabase met le projet **en pause après une semaine sans
-activité**.
-- Il faut alors cliquer sur **Restore** dans le tableau de bord.
-- Pendant ce temps, l'interface affiche l'écran « Démarrage du chatbot ».
-- Au bout d'une minute et demie, cet écran rappelle à l'administrateur de vérifier la pause.
+activité**, et il ne redémarre pas tout seul. Deux possibilités :
+- **Relance automatique (conseillé)** : le chatbot relance lui-même le projet dès qu'un visiteur
+  arrive. Il faut lui donner un jeton d'accès Supabase :
+  1. sur supabase.com, clique sur ton avatar › **Account preferences › Access Tokens** ;
+  2. **Generate new token**, nomme-le `chatbot-relance`. Si Supabase le propose, limite-le à ce
+     projet et donne-lui une date d'expiration, puis note-la ;
+  3. sur Render, ajoute la variable `SUPABASE_ACCESS_TOKEN` avec ce jeton.
+
+  Le visiteur voit alors « La base de données redémarre après une longue pause » pendant 2 à
+  5 minutes, puis le chatbot s'ouvre tout seul. Ce jeton donne accès à ton compte Supabase : ne le
+  mets nulle part ailleurs que dans les variables de Render, et remplace-le avant son expiration.
+- **À la main** : clique sur **Restore** dans le tableau de bord. En attendant, la page d'attente
+  explique à l'administrateur ce qu'il faut faire.
 
 ---
 
@@ -175,7 +184,10 @@ L'interface affiche toujours un message en français. Voici à quoi chacun corre
 
 | Message affiché | Cause probable | Que faire |
 |-----------------|----------------|-----------|
-| « Démarrage du chatbot… réveil de la base de données » qui dure | Projet Supabase en pause | Tableau de bord Supabase › **Restore** |
+| « Démarrage du chatbot… réveil de la base de données » qui dure | Projet Supabase en pause | Tableau de bord Supabase › **Restore**, ou relance automatique (étape 1) |
+| « La base de données est en pause chez Supabase » | Projet en pause et `SUPABASE_ACCESS_TOKEN` absent | **Restore** dans Supabase, ou ajoute le jeton (étape 1) |
+| « La base de données ne peut pas être relancée automatiquement » | Jeton expiré ou refusé, projet supprimé, ou trop de projets gratuits actifs | Regarde les logs Render (lignes « Supabase … »), puis le tableau de bord Supabase |
+| « Supabase ne trouve pas le projet… recopier l'adresse » | Le projet tourne mais `DATABASE_URL` est fausse | Recopie l'adresse depuis **Connect** dans Supabase, sans la retaper |
 | « Le chatbot n'arrive pas à se connecter à sa base de données » | `DATABASE_URL` incorrecte | Reprends l'adresse *Session pooler* et vérifie le mot de passe (étape 1) |
 | « Sa clé d'accès à l'IA est refusée » | Clé OpenAI invalide ou supprimée | Nouvelle clé dans `OPENAI_API_KEY`, puis redéploie |
 | « Le modèle d'IA choisi n'est pas accessible » | Modèle non autorisé pour le projet OpenAI | Autorise-le (étape 2) ou change `OPENAI_MODEL` |

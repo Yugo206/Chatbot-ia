@@ -16,6 +16,8 @@ services:
         sync: false
       - key: SECRET_KEY
         generateValue: true
+      - key: SUPABASE_ACCESS_TOKEN   # facultatif : relance automatique du projet Supabase en pause
+        sync: false
       - key: DATABASE_SSLMODE
         value: require
       - key: TRUST_PROXY_HOPS
