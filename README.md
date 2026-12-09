@@ -221,9 +221,16 @@ pendant le réveil. Pour montrer **la nôtre** à la place :
    notre page d'attente.
 3. La page d'attente interroge `/health` et ouvre le chatbot dès qu'il est prêt.
 
-Limite : la **toute première** visite d'un navigateur ne peut pas en profiter (rien n'est encore
-installé). Le service worker ne touche à rien d'autre : ni aux messages, ni aux connexions.
-`SERVICE_WORKER=0` le désinstalle chez tous les visiteurs.
+Ça marche pour l'accueil, `/admin` et les liens publics `/p/...`. Le service worker ne touche à
+rien d'autre : ni aux messages, ni aux connexions. `SERVICE_WORKER=0` le désinstalle chez tous les
+visiteurs.
+
+Limite : la **toute première** visite d'un navigateur (nouvel appareil, navigation privée, lien
+partagé) ne peut pas en profiter, rien n'étant encore installé. Pour ça, il y a la **porte
+d'entrée** (`front/`) : un petit site statique, gratuit chez Render et qui ne dort jamais. Il
+affiche la même page de réveil, réveille le serveur, puis ouvre le chatbot (même chemin : `/`,
+`/admin`, `/p/...`). Si le chatbot est déjà réveillé, on passe directement. C'est l'adresse à donner
+aux utilisateurs. Mise en place : [DEPLOIEMENT.md, étape 4 bis](DEPLOIEMENT.md#4-bis-la-porte-dentrée-pour-ne-jamais-voir-la-page-de-render).
 
 ## Commandes d'administration
 
@@ -277,6 +284,7 @@ BASE_URL=http://localhost:8000 E2E_USER=test E2E_PASSWORD=... \
 | `templates/admin.html`, `static/admin.js`, `static/admin.css` | Page d'administration |
 | `templates/share.html`, `static/share.js` | Page d'un lien public (`/p/...`) |
 | `templates/wait.html`, `templates/_wait.html`, `templates/sw.js`, `static/wait.*`, `static/wake.js` | Page d'attente (réveil du serveur et de la base) et service worker |
+| `front/build.mjs`, `front/front.js` | Porte d'entrée : site statique qui affiche la page de réveil (construit dans `front/dist`) |
 | `tests/` | Tests Python (`pytest`) et test de l'interface (`tests/e2e/ui.mjs`) |
 | `render.yaml`, `Procfile`, `.python-version` | Configuration de l'hébergement |
 | `.github/` | Tests automatiques et mises à jour des dépendances (Dependabot) |

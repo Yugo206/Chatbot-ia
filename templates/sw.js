@@ -23,6 +23,9 @@ self.addEventListener("activate", (event) => {
     })());
 });
 
+// Pages ouvertes directement par les visiteurs : accueil, administration, liens publics
+const APP_PAGES = /^\/(admin\/?|p\/[A-Za-z0-9_-]{1,64})?$/;
+
 // La réponse vient-elle bien de notre application ? (le serveur ajoute cet en-tête partout)
 const fromOurApp = (res) => res && res.headers.get("X-Chatbot-App") === "1";
 const timeout = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error("délai dépassé")), ms));
@@ -32,7 +35,7 @@ self.addEventListener("fetch", (event) => {
     if (req.method !== "GET") return;
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
-    if (req.mode === "navigate" && url.pathname === "/" && !url.searchParams.has("direct")) {
+    if (req.mode === "navigate" && APP_PAGES.test(url.pathname) && !url.searchParams.has("direct")) {
         event.respondWith(openApp(req));
     } else if (ASSETS.includes(url.pathname) && url.pathname !== WAIT_PAGE && !url.search) {
         event.respondWith(asset(req, url.pathname));

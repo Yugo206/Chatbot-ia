@@ -96,6 +96,29 @@ function startHost(target) {
     }));
 }
 
+// Porte d'entrée (front/) servie comme le ferait Render : fichiers de front/dist,
+// /admin et /p/... réécrits vers index.html
+function startFront(chatbotUrl) {
+    execFileSync("node", [`${ROOT}front/build.mjs`], { env: { ...process.env, CHATBOT_URL: chatbotUrl }, stdio: "pipe" });
+    const dist = `${ROOT}front/dist`;
+    const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain" };
+    const server = http.createServer((req, res) => {
+        let path = new URL(req.url, "http://x").pathname;
+        if (path === "/" || path === "/admin" || path.startsWith("/p/")) path = "/index.html";
+        if (path.includes("..")) { res.writeHead(400); res.end(); return; }
+        try {
+            const body = readFileSync(dist + path);
+            res.writeHead(200, { "Content-Type": types[path.slice(path.lastIndexOf("."))] || "application/octet-stream" });
+            res.end(body);
+        } catch (_) {
+            res.writeHead(404); res.end("Not found");
+        }
+    });
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+        resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) });
+    }));
+}
+
 // Une vraie photo (dessinée par le navigateur) pour tester l'envoi
 async function makePng(page) {
     const dataUrl = await page.evaluate(() => {
@@ -869,7 +892,44 @@ try {
         host.asleep = false;  // le serveur est réveillé : on arrive tout seul sur le chatbot
         await wpage.waitForSelector("#login:not([hidden])", { timeout: 20000 });
         check("page d'attente : bascule automatique vers le chatbot réveillé", new URL(wpage.url()).pathname === "/" && !wpage.url().includes("direct"));
+
+        // Aussi pour l'administration (et les liens publics)
+        host.asleep = true;
+        await wpage.goto(`${host.url}/admin`);
+        await wpage.waitForSelector(".wake-page #startup .wait-card");
+        check("page d'attente : aussi sur /admin quand le serveur dort", !(await wpage.textContent("body")).includes("SERVICE WAKING UP"));
+        host.asleep = false;
+        await wpage.waitForSelector("#adminLogin", { timeout: 20000 });
+        check("page d'attente : puis ouvre /admin", new URL(wpage.url()).pathname === "/admin");
         await ctx.close();
+        await host.close();
+    }
+
+    // ------------------------------------------------------------ porte d'entrée (site statique qui ne dort jamais)
+    {
+        const host = await startHost(BASE);
+        const front = await startFront(host.url);
+        host.asleep = true;   // toute première visite, serveur endormi : aucun service worker installé
+        const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+        const fpage = await ctx.newPage();
+        fpage.on("pageerror", (e) => consoleErrors.push("pageerror porte d'entrée: " + e));
+        await fpage.goto(front.url);
+        await fpage.waitForSelector("#startup:not([hidden]) .wait-card");
+        await fpage.waitForSelector("#stepServer.is-active");
+        check("porte d'entrée : 1re visite, serveur endormi -> notre écran de réveil", !(await fpage.textContent("body")).includes("SERVICE WAKING UP")
+            && await fpage.locator("#mascot.is-sleeping").count() === 1);
+        await shot(fpage, "10b-porte-entree");
+        host.asleep = false;
+        await fpage.waitForSelector("#login:not([hidden])", { timeout: 20000 });
+        check("porte d'entrée : ouvre le chatbot dès qu'il est réveillé", new URL(fpage.url()).origin === host.url
+            && new URL(fpage.url()).pathname === "/" && !fpage.url().includes("direct"));
+
+        // Serveur déjà réveillé : on passe directement, en gardant le chemin (lien public, admin)
+        await fpage.goto(`${front.url}/admin`);
+        await fpage.waitForSelector("#adminLogin", { timeout: 20000 });
+        check("porte d'entrée : /admin mène à l'administration", new URL(fpage.url()).origin === host.url && new URL(fpage.url()).pathname === "/admin");
+        await ctx.close();
+        await front.close();
         await host.close();
     }
     {

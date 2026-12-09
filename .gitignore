@@ -20,3 +20,6 @@ data.db-shm
 data.db-wal
 .pytest_cache/
 node_modules/
+
+# Porte d’entrée construite (node front/build.mjs)
+front/dist/

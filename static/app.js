@@ -297,6 +297,7 @@
         if (Array.isArray(data.packs)) state.packs = data.packs;
         if (typeof data.payment === "string") state.payment = data.payment;
         if (data.share) state.share = data.share;
+        if (typeof data.front_url === "string") state.frontUrl = data.front_url;
         if (data.search) state.search = data.search;
         if (data.images) state.images = data.images;
         if (typeof data.password_min === "number") state.passwordMin = data.password_min;
@@ -1579,7 +1580,7 @@
         els.shareLinkBtn.disabled = true;
         try {
             const { data } = await api("/shares", { method: "POST", body: { ids } });
-            const url = new URL(data.path, location.origin).href;
+            const url = new URL(data.path, state.frontUrl || location.origin).href;
             els.shareLinkUrl.value = url;
             els.shareLinkOpen.href = url;
             const expires = shortDate.format(new Date(data.expires_at));
@@ -1945,7 +1946,7 @@
             return;
         }
         for (const s of shares) {
-            const url = new URL(`/p/${s.id}`, location.origin).href;
+            const url = new URL(`/p/${s.id}`, state.frontUrl || location.origin).href;
             const li = el("li", "link-item");
             const info = el("div", "link-info");
             info.append(el("strong", "", s.preview || "(pièces jointes seulement)"),

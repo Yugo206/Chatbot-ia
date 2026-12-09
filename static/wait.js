@@ -116,11 +116,15 @@
     // ------------------------------------------------------------------ vérification du serveur
 
     // Interroge /health : JSON de NOTRE application = serveur réveillé (sinon : page de l'hébergeur, erreur réseau...)
-    async function check() {
+    // server : adresse du chatbot quand cette page est servie ailleurs (porte d'entrée, voir front/)
+    async function check(server) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 10000);
         try {
-            const res = await fetch("/health", { cache: "no-store", signal: controller.signal });
+            // Autre adresse : la page de l'hébergeur n'autorise pas la lecture (CORS) -> erreur = endormi
+            const res = await fetch(`${server || ""}/health`, {
+                cache: "no-store", signal: controller.signal, mode: server ? "cors" : "same-origin", credentials: "omit",
+            });
             const ours = res.headers.get("X-Chatbot-App") === "1"
                 && (res.headers.get("Content-Type") || "").includes("application/json");
             if (!ours) return { server: false };
@@ -137,8 +141,9 @@
      * Attend que le serveur ET la base soient prêts.
      * options.showAfter : délai avant d'afficher l'écran (évite un flash quand tout est déjà prêt)
      * options.waitingForServer : true sur la page de réveil (on sait déjà que le serveur dort)
+     * options.server : adresse du chatbot si cette page est servie depuis une autre adresse
      */
-    async function untilReady({ showAfter = 500, waitingForServer = false } = {}) {
+    async function untilReady({ showAfter = 500, waitingForServer = false, server = "" } = {}) {
         const ui = createScreen();
         const started = Date.now();
         let dbStarted = null;
@@ -171,7 +176,7 @@
         try {
             for (;;) {
                 let delay = 2500;
-                const result = await check();
+                const result = await check(server);
                 if (!result.server) {
                     ui.phase("server");
                     ui.message(result.offline

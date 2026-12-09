@@ -18,6 +18,8 @@ services:
         generateValue: true
       - key: SUPABASE_ACCESS_TOKEN   # facultatif : relance automatique du projet Supabase en pause
         sync: false
+      - key: FRONT_URL               # facultatif : adresse de la porte d'entrée (liens publics)
+        sync: false
       - key: DATABASE_SSLMODE
         value: require
       - key: TRUST_PROXY_HOPS
@@ -36,3 +38,35 @@ services:
         value: "30"
       - key: TIMEZONE
         value: Europe/Paris
+
+  # Porte d'entrée : site statique gratuit qui ne dort JAMAIS. Il affiche la page de réveil du
+  # chatbot (au lieu de celle de Render), réveille le serveur, puis ouvre le chatbot.
+  # C'est l'adresse à donner aux utilisateurs. Voir DEPLOIEMENT.md, étape 4 bis.
+  - type: web
+    name: chatbot-ia-accueil
+    runtime: static
+    buildCommand: node front/build.mjs
+    staticPublishPath: front/dist
+    envVars:
+      - key: CHATBOT_URL            # adresse du chatbot, ex. https://chatbot-ia-xxxx.onrender.com
+        sync: false
+    routes:
+      - type: rewrite
+        source: /admin
+        destination: /index.html
+      - type: rewrite
+        source: /p/*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; connect-src 'self' https:; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"

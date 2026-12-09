@@ -159,6 +159,7 @@ Voir `.env.example` pour la liste complète. Les principales :
 | `OPENAI_MODEL` | `gpt-6-luna` | Modèle utilisé |
 | `OPENAI_REASONING_EFFORT` | `none` | Réflexion du modèle : `none` est le plus rapide et le moins cher |
 | `DATABASE_URL` | — (obligatoire) | PostgreSQL |
+| `FRONT_URL` | — (facultatif) | Adresse https de la porte d'entrée : les liens publics pointent vers elle, et seule elle peut lire `/health` |
 | `SUPABASE_ACCESS_TOKEN` | — (facultatif) | Jeton Supabase pour relancer tout seul un projet en pause (voir DEPLOIEMENT.md). Donne accès au compte Supabase : à garder secret |
 | `SUPABASE_PROJECT_REF` | lu dans `DATABASE_URL` | Identifiant du projet à relancer, si l'adresse ne le contient pas |
 | `DATABASE_SSLMODE` | `require` | `verify-full` si ton hébergeur de base le permet (vérifie aussi le certificat) |
@@ -335,6 +336,9 @@ comment il est traité :
 - **Le compte d'administration peut tout faire sur les crédits** : si son mot de passe fuit, change-le
   tout de suite (`python manage.py set-admin-password <identifiant>`), ce qui ferme ses sessions.
 - `sslmode=require` chiffre la connexion à la base mais ne vérifie pas le certificat ; `verify-full` le fait.
+- **`/health` et `/healthz` sont lisibles depuis une autre adresse** (CORS), pour que la porte
+  d'entrée sache si le chatbot est réveillé. Ils ne disent que « prêt ou pas » : aucun cookie n'est
+  accepté, aucune autre page n'est concernée. Avec `FRONT_URL`, seule la porte d'entrée peut les lire.
 - **Le jeton `SUPABASE_ACCESS_TOKEN` donne accès au compte Supabase**, pas seulement au projet.
   L'application ne s'en sert que pour lire l'état du projet et demander sa relance (au plus une
   vérification toutes les 30 s et une relance toutes les 10 min, quel que soit le nombre de

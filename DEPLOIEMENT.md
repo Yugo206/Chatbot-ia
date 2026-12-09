@@ -143,6 +143,37 @@ visite**.
 
 ---
 
+## 4 bis. La porte d'entrée (pour ne jamais voir la page de Render)
+
+Quand le serveur dort, c'est Render qui répond à sa place et affiche **sa** page de chargement.
+Le chatbot ne peut la remplacer que chez les visiteurs déjà venus sur ce navigateur. Pour que
+**tout le monde** voie la page de réveil du chatbot (mascotte, étapes, mini-jeu), même à la toute
+première visite, on ajoute une porte d'entrée : un site statique gratuit qui, lui, ne dort jamais.
+
+1. Sur Render : **New › Static Site**, puis choisis ce dépôt GitHub.
+2. Remplis :
+   - **Name** : par exemple `chatbot-ia-accueil` (ce sera l'adresse à donner à tout le monde) ;
+   - **Build Command** : `node front/build.mjs` ;
+   - **Publish Directory** : `front/dist` ;
+   - variable d'environnement **`CHATBOT_URL`** : l'adresse actuelle du chatbot, par exemple
+     `https://chatbot-ia-xxxx.onrender.com` (sans `/` à la fin).
+3. Clique sur **Create Static Site** et attends la fin (environ 1 minute).
+4. Dans le site statique, onglet **Redirects/Rewrites**, ajoute deux règles de type **Rewrite** :
+   - Source `/admin` → Destination `/index.html` ;
+   - Source `/p/*` → Destination `/index.html`.
+5. Dans le chatbot (le service web), onglet **Environment**, ajoute `FRONT_URL` = l'adresse du site
+   statique (par exemple `https://chatbot-ia-accueil.onrender.com`). Les liens publics créés pointeront
+   vers elle, et seule elle pourra lire l'état du serveur.
+
+Ensuite, **donne la nouvelle adresse** (celle du site statique) à tes utilisateurs. Elle affiche la
+page de réveil pendant que le serveur démarre, puis ouvre le chatbot toute seule. Si le chatbot est
+déjà réveillé, on arrive directement dessus, sans rien voir. L'ancienne adresse marche toujours.
+
+Si tu crées tout d'un coup avec **New › Blueprint**, la porte d'entrée est déjà décrite dans
+`render.yaml` (règles comprises) : Render demande seulement `CHATBOT_URL`.
+
+---
+
 ## 5. Vérifier que tout marche
 
 1. `https://ton-site/healthz` répond `{"ok": true}`.
@@ -195,6 +226,8 @@ L'interface affiche toujours un message en français. Voici à quoi chacun corre
 | « Le chatbot a atteint sa limite d'utilisation pour aujourd'hui » (pour tout le monde) | Plafond `GLOBAL_DAILY_CREDIT_LIMIT` atteint | Normal : protection anti-abus. Augmente-le si besoin |
 | « Ce message coûte N crédits mais il ne t'en reste que M » | Pièces jointes trop coûteuses pour le solde | Retirer une pièce jointe, ou `python manage.py add-credits <nom> N` |
 | « Le PDF ne contient pas de texte lisible » | PDF scanné (images) | Envoyer des photos des pages à la place |
+| La page de chargement de Render s'affiche | Visiteur passé par l'adresse du chatbot, pour la première fois sur ce navigateur | Donne plutôt l'adresse de la porte d'entrée (étape 4 bis) |
+| La porte d'entrée affiche « Adresse du chatbot non configurée » ou attend sans fin | `CHATBOT_URL` absente ou fausse dans le site statique | Corrige-la (adresse `https://…onrender.com` du chatbot), puis **Manual Deploy** du site statique |
 | La page d'attente s'affiche alors que le site marche | Ancienne version gardée par le navigateur | Recharger la page. En dernier recours : `SERVICE_WORKER=0` |
 | « Ce code n'est pas valide » | Code mal recopié | Les codes n'ont jamais 0, O, 1, I ni L. Sinon, génère-en un autre |
 | « Ce code a déjà été utilisé » / « a été annulé » | Code donné deux fois, ou annulé sur `/admin` | Onglet **Codes** de `/admin` (filtre « Utilisés ») : il indique qui l'a utilisé et quand |

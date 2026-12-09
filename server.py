@@ -193,6 +193,25 @@ AI_PRICE_IMAGE = float(os.environ.get("AI_PRICE_IMAGE") or "0.043")             
 SERVICE_WORKER_ENABLED = _env_bool("SERVICE_WORKER", True)
 
 
+def _front_url():
+    """Adresse de la porte d'entrée (site statique qui ne dort jamais, voir front/), facultative."""
+    raw = os.environ.get("FRONT_URL", "").strip().rstrip("/")
+    if not raw:
+        return ""
+    url = urlparse(raw)
+    local = url.hostname in ("localhost", "127.0.0.1")
+    if url.scheme not in ("https", "http") or (url.scheme == "http" and not local) or not url.hostname \
+            or url.path or url.query or url.fragment or url.username:
+        raise ValueError(f"FRONT_URL doit être une adresse https sans chemin, par exemple https://mon-chatbot.onrender.com "
+                         f"(reçu : {raw!r})")
+    return raw
+
+
+# Les liens publics créés pointent vers la porte d'entrée : la personne qui les ouvre voit
+# notre page de réveil, même si c'est sa toute première visite.
+FRONT_URL = _front_url()
+
+
 # ======================================================================= APP
 
 app = Flask(__name__)
@@ -345,6 +364,12 @@ def security_headers(response):
     # Signature de l'application : la page d'attente sait ainsi si c'est bien nous qui répondons
     # (et pas la page de chargement de l'hébergeur pendant le réveil du serveur)
     h["X-Chatbot-App"] = "1"
+    if request.endpoint in ("health", "healthz"):
+        # Lisible depuis la porte d'entrée (autre adresse) : rien de secret, pas de cookie envoyé
+        h["Access-Control-Allow-Origin"] = FRONT_URL or "*"
+        h["Access-Control-Expose-Headers"] = "X-Chatbot-App"
+        if FRONT_URL:
+            h["Vary"] = "Origin"
     if request.is_secure or SESSION_COOKIE_SECURE:
         h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.endpoint != "static" and not (request.endpoint == "generated_image" and response.status_code == 200):
@@ -433,6 +458,7 @@ def public_settings():
         "demo": ai.DEMO_MODE,
         "model": ai.MODEL,
         "service_worker": SERVICE_WORKER_ENABLED,
+        "front_url": FRONT_URL,
         "credits": {
             "message": attachments.CREDITS_PER_MESSAGE,
             "image": attachments.CREDITS_PER_IMAGE,
